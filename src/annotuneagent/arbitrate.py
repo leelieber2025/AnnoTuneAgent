@@ -164,7 +164,7 @@ def arbitrate(
     # so it cannot be the positive enrichment a label needs.
     if top is not None:
         blocked = blocked or not any(counted_positive(gene) for gene in top.positive)
-    if blocked:
+    if blocked or top is None:
         status = "uncertain"
     elif accepted is not None:
         status = "label" if accepted == [top.hypothesis.name] else "uncertain"

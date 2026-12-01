@@ -19,7 +19,6 @@ Recommended usage::
         prepared, "leiden", species="human",
         models=ata.ModelChain(
             name=ata.TaskEndpoint(base=model_file, maxlen=2048),
-            ml=ata.TaskEndpoint(),
         ),
     )
 

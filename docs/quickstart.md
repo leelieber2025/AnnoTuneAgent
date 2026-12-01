@@ -68,7 +68,6 @@ token.
 model = "/path/to/Qwen3.5-4B-annotune-v9k-name.Q6_K.gguf"
 models = ata.ModelChain(
     name=ata.TaskEndpoint(base=model, maxlen=2048, server="http://127.0.0.1:8080"),
-    ml=ata.TaskEndpoint(),
 )
 report = ata.run(adata, "leiden", species="human", models=models)
 ```
@@ -286,7 +285,7 @@ written or withheld. Those fields stay on the report.
   passed is written, and an unchecked marker call is tried once.
 - A name the check rule accepted stays when no dictionary panel is detected
   in the majority of the cluster. The same is true when the name model and
-  the marker score already agree, unless an ML call is on another lineage.
+  the marker score already agree.
   The hint lists the enriched genes that are not in those panels. A
   check-accepted fibroblast, smooth muscle cell, macrophage, or monocyte
   yields to a program-specific descendant. Any check-accepted name yields

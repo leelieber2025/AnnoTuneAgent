@@ -123,28 +123,30 @@ def test_unknown_sample_and_group_names_raise(tmp_path, monkeypatch):
         read_geo("GSE1", groups="B1: control Z9: other", cache=tmp_path)
 
 
-def test_shared_condition_keeps_the_title_and_says_so(tmp_path, monkeypatch, capsys):
+def test_shared_condition_keeps_the_title_and_says_so(tmp_path, monkeypatch, caplog):
     text = _soft(
         {"gsm": "GSM1", "title": "B1", "chars": {"treatment": "C&AIA"}},
         {"gsm": "GSM2", "title": "B2", "chars": {"treatment": "C&AIA"}},
     )
     _patch(monkeypatch, text)
     _cache_matrices(tmp_path, "GSM1", "GSM2")
-    adata = read_geo("GSE1", cache=tmp_path)
-    assert "share one recorded condition" in capsys.readouterr().out
+    with caplog.at_level("WARNING", logger="annotuneagent.geo"):
+        adata = read_geo("GSE1", cache=tmp_path)
+    assert "share one recorded condition" in caplog.text
     assert set(adata.obs["group"].astype(str)) == {"B1", "B2"}
     assert list(adata.obs["treatment"]) == ["C&AIA"] * 4
 
 
-def test_titles_and_timepoint_are_read_as_groups(tmp_path, monkeypatch, capsys):
+def test_titles_and_timepoint_are_read_as_groups(tmp_path, monkeypatch, caplog):
     titled = _soft(
         {"gsm": "GSM1", "title": "Ctrl"},
         {"gsm": "GSM2", "title": "D7"},
     )
     _patch(monkeypatch, titled)
     _cache_matrices(tmp_path, "GSM1", "GSM2")
-    adata = read_geo("GSE1", cache=tmp_path)
-    assert "share one recorded condition" not in capsys.readouterr().out
+    with caplog.at_level("WARNING", logger="annotuneagent.geo"):
+        adata = read_geo("GSE1", cache=tmp_path)
+    assert "share one recorded condition" not in caplog.text
     assert set(adata.obs["group"].astype(str)) == {"control", "day 7"}
 
     timed = _soft(

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sys
 from pathlib import Path
@@ -16,7 +17,7 @@ import scanpy as sc
 from .evaluate import evaluate
 from .hypotheses import Hypothesis
 from .local_lora import packaged_tokenizer
-from .markers import hypotheses_from_names, parents_for, suggest_tissues, tissue_pages
+from .markers import hypotheses_from_names, marker_names, parents_for, suggest_tissues, tissue_pages
 from .prepare import install_hint, prepare, write_h5ad
 from .workflow import ModelChain, TaskEndpoint, dictionary_hypotheses, run
 
@@ -37,24 +38,17 @@ def _endpoint(
 def _models(args, parser) -> ModelChain | None:
     specified = [
         args.name_url,
-        args.ml_url,
         args.name_adapter,
-        args.ml_adapter,
     ]
     if not any(specified) and not args.base:
         return None
     if args.base and not any(specified):
         return ModelChain(
             name=_endpoint(None, None, args.base, 2048, packaged_tokenizer(), args.server),
-            ml=TaskEndpoint(),
         )
-    if not (args.name_url or args.name_adapter):
-        parser.error("name needs --name-url or --name-adapter")
-    if any((args.name_adapter, args.ml_adapter)):
-        if args.name_url or args.ml_url:
-            parser.error("local adapters cannot be combined with --name-url or --ml-url")
-        if not args.name_adapter:
-            parser.error("a local server needs --name-adapter")
+    if args.name_adapter:
+        if args.name_url:
+            parser.error("local adapters cannot be combined with --name-url")
         if args.base is None:
             parser.error("local adapters require --base GGUF")
     return ModelChain(
@@ -65,9 +59,6 @@ def _models(args, parser) -> ModelChain | None:
             2048,
             packaged_tokenizer(),
             args.server,
-        ),
-        ml=_endpoint(
-            args.ml_url, args.ml_adapter, args.base or "", 10240, packaged_tokenizer(), args.server
         ),
     )
 
@@ -131,6 +122,7 @@ def _hypotheses_from_file(path: Path) -> list[Hypothesis]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(prog="annotuneagent")
     parser.add_argument("--input", type=Path, help="count or clustered .h5ad")
     parser.add_argument(
@@ -240,13 +232,7 @@ def main(argv: list[str] | None = None) -> int:
         help="server root, default http://127.0.0.1:8080; reuse requires matching GGUF and adapters",
     )
     parser.add_argument("--name-url", help="name adapter server root")
-    parser.add_argument(
-        "--ml-url", help="accepted and not called; the check rule replaces the ML request"
-    )
     parser.add_argument("--name-adapter", help="name LoRA GGUF loaded on the base")
-    parser.add_argument(
-        "--ml-adapter", help="accepted and not loaded; the check rule replaces the ML request"
-    )
     parser.add_argument(
         "--base",
         help="merged name GGUF, or the base used with --name-adapter",
@@ -308,8 +294,20 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
 
-    if (args.types is None) == (args.hypotheses is None):
-        parser.error("pass exactly one of --types or --hypotheses")
+    if args.types is not None and args.hypotheses is not None:
+        parser.error("cannot combine --types and --hypotheses")
+    if args.types is None and args.hypotheses is None and args.species is None:
+        parser.error("pass --species, --types, or --hypotheses")
+    if args.prepare:
+        if args.species is None:
+            parser.error("--prepare requires --species")
+        if args.denoise and args.raw is None:
+            parser.error("No unfiltered droplet matrix. Pass --raw, or omit --denoise.")
+        cluster_key = args.cluster_key or "leiden"
+    elif args.cluster_key is None:
+        parser.error("--cluster-key is required")
+    else:
+        cluster_key = args.cluster_key
     models = _models(args, parser)
     if models is not None and args.output_h5ad is None:
         parser.error("model endpoints require --output-h5ad")
@@ -331,9 +329,14 @@ def main(argv: list[str] | None = None) -> int:
         names = [part.strip() for part in args.types if part.strip()]
         hypotheses = hypotheses_from_names(names, args.species, args.tissue)
         parents = parents_for(names, species=args.species, tissue=args.tissue)
-    else:
+    elif args.hypotheses is not None:
         hypotheses = _hypotheses_from_file(args.hypotheses)
         parents = {}
+    else:
+        hypotheses = dictionary_hypotheses(args.species, args.tissue)
+        parents = parents_for(
+            marker_names(args.species, args.tissue), species=args.species, tissue=args.tissue
+        )
     if args.catalog is not None:
         catalog = _hypotheses_from_file(args.catalog)
     elif args.species is not None:
@@ -341,24 +344,22 @@ def main(argv: list[str] | None = None) -> int:
     else:
         catalog = None
 
-    adata = sc.read_h5ad(args.input)
+    rates = None
     if args.prepare:
-        if args.species is None:
-            parser.error("--prepare requires --species")
-        if args.denoise and args.raw is None:
-            parser.error("No unfiltered droplet matrix. Pass --raw, or omit --denoise.")
         if install_hint(
             batch_correction=args.batch_correction,
             doublet_method=args.doublet_method,
             scfair=args.scfair,
             denoise=args.denoise,
         ):
-            return 0
-        rates = None
+            return 2
         if args.solo_expected_rates is not None:
             rates = json.loads(args.solo_expected_rates.read_text(encoding="utf-8-sig"))
             if not isinstance(rates, dict):
                 parser.error("--solo-expected-rates must contain a JSON object")
+
+    adata = sc.read_h5ad(args.input)
+    if args.prepare:
         adata = prepare(
             adata,
             species=args.species,
@@ -376,13 +377,8 @@ def main(argv: list[str] | None = None) -> int:
             norm=args.norm,
             scfair=args.scfair,
             max_pct_mt=args.max_pct_mt,
-            cluster_key=args.cluster_key or "leiden",
+            cluster_key=cluster_key,
         )
-        cluster_key = args.cluster_key or "leiden"
-    elif args.cluster_key is None:
-        parser.error("--cluster-key is required")
-    else:
-        cluster_key = args.cluster_key
     kwargs = {}
     if args.min_margin is not None:
         kwargs["min_margin"] = args.min_margin

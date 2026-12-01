@@ -53,7 +53,7 @@ def cluster_reference(raw_labels: list[object], mapped_labels: list[object]) -> 
     if len(raw_labels) != len(mapped_labels):
         raise ValueError("raw and mapped labels differ in length")
     votes: list[str] = []
-    for raw, mapped in zip(raw_labels, mapped_labels):
+    for raw, mapped in zip(raw_labels, mapped_labels, strict=True):
         raw_text = _author_text(raw)
         if raw_text is None:
             continue

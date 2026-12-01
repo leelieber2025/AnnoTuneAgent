@@ -5,12 +5,15 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 
 import anndata as ad
 import scanpy as sc
 from anndata import AnnData
+
+logger = logging.getLogger(__name__)
 
 _H5_NAME = "filtered_feature_bc_matrix.h5"
 _MTX_NAME = "filtered_feature_bc_matrix"
@@ -38,7 +41,7 @@ def read_10x(base: str | Path, samples: list[str], *, sample_key: str = "sample"
             raise FileNotFoundError(f"sample folder is missing: {folder}")
         path = _find_matrix(folder)
         piece = _unique(_read_matrix(path))
-        print(f"{name}: {piece.shape}  {path}", flush=True)
+        logger.info("%s: %s  %s", name, piece.shape, path)
         pieces[name] = piece
     merged = ad.concat(pieces, label=sample_key, index_unique="-", join="outer", merge="same")
     merged.obs[sample_key] = merged.obs[sample_key].astype("category")

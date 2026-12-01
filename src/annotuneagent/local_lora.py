@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import getpass
 import json
+import logging
 import os
 import re
 import shutil
@@ -23,6 +24,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 _TASKS = ("name", "ml")
 # One private directory per user, so two users never share a state file or a log.
@@ -36,7 +39,7 @@ _RUN_DIR = (
 _STATE = _RUN_DIR / "llama-server.json"
 _LOG = _RUN_DIR / "llama-server.log"
 _DEFAULT_SERVICE = "http://127.0.0.1:8080"
-# A long ML sample on a P1000 can take about two minutes. Health probes stay short.
+# A long completion on a P1000 can take about two minutes. Health probes stay short.
 _DEFAULT_TIMEOUT = 600
 _SERVER: dict | None = None
 _ADAPTER_IDS: dict[str, dict[str, int]] = {}
@@ -57,7 +60,9 @@ class _Running:
         deadline = None if timeout is None else time.time() + timeout
         while _alive(self.pid):
             if deadline is not None and time.time() > deadline:
-                raise subprocess.TimeoutExpired(cmd="llama-server", timeout=timeout)
+                raise subprocess.TimeoutExpired(
+                    cmd="llama-server", timeout=0.0 if timeout is None else timeout
+                )
             time.sleep(0.2)
         return 0
 
@@ -73,7 +78,7 @@ class _Remote:
         return None if _probe(self.url) is not None else 1
 
     def wait(self, timeout: float | None = None) -> int:
-        raise subprocess.TimeoutExpired(cmd=self.url, timeout=timeout)
+        raise subprocess.TimeoutExpired(cmd=self.url, timeout=0.0 if timeout is None else timeout)
 
 
 def _alive(pid: int) -> bool:
@@ -99,7 +104,7 @@ def _windows_alive(pid: int) -> bool:
     import ctypes
     from ctypes import wintypes
 
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
     kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel.OpenProcess.restype = wintypes.HANDLE
     kernel.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
@@ -109,11 +114,11 @@ def _windows_alive(pid: int) -> bool:
     handle = kernel.OpenProcess(0x1000, False, pid)
     if not handle:
         # Access denied means the process exists and this user cannot query it.
-        return ctypes.get_last_error() == 5
+        return ctypes.get_last_error() == 5  # type: ignore[attr-defined]
     try:
         code = wintypes.DWORD()
         if not kernel.GetExitCodeProcess(handle, ctypes.byref(code)):
-            return ctypes.get_last_error() == 5
+            return ctypes.get_last_error() == 5  # type: ignore[attr-defined]
         return int(code.value) == 259
     finally:
         kernel.CloseHandle(handle)
@@ -236,7 +241,7 @@ def attach(url: str | None = None, *, tokenizer: str | None = None) -> str:
     return target
 
 
-# ML prompts reach about 8000 tokens. The reply also uses this window.
+# Default llama-server context window.
 CONTEXT = 10240
 
 
@@ -258,14 +263,15 @@ def open_adapters(
     tasks = [name for name in _TASKS if adapters.get(name)]
     paths = {name: str(Path(adapters[name]).resolve()) for name in tasks}
     base = str(Path(gguf).resolve())
-    if _server_live() and _SERVER.get("url") == target:
-        loaded = _SERVER
+    if _server_live() and _SERVER is not None and _SERVER.get("url") == target:
+        loaded: dict | None = _SERVER
         if not _SERVER.get("owned"):
             loaded = _described_server(target)
             if loaded is None:
                 raise RuntimeError(
                     f"server at {target} is already running but its GGUF and adapters cannot be verified"
                 )
+        assert loaded is not None
         _require_matching_model(loaded, base, paths, ctx)
         if not _SERVER.get("owned"):
             _SERVER["gguf"] = str(loaded.get("gguf") or "")
@@ -274,7 +280,7 @@ def open_adapters(
         if _SERVER["tokenizer"] != tokenizer:
             raise RuntimeError("server already uses a different tokenizer")
         return
-    if _server_live() and _SERVER.get("owned"):
+    if _server_live() and _SERVER is not None and _SERVER.get("owned"):
         raise RuntimeError(
             f"this process already started {_SERVER['url']}; release() before using {target}"
         )
@@ -349,7 +355,7 @@ def complete(task: str, system: str, payload: dict | str, *, maxlen: int) -> str
     """Run one greedy request with only ``task`` applied."""
     if task not in _TASKS:
         raise ValueError(f"unknown task {task}")
-    if not _server_live():
+    if not _server_live() or _SERVER is None:
         raise RuntimeError("shared base is not loaded")
     from .decide import user_text
 
@@ -420,7 +426,7 @@ def complete_url(
 
 def local_server() -> str | None:
     """Base URL of a loaded server. None when nothing is running."""
-    if _server_live():
+    if _server_live() and _SERVER is not None:
         return str(_SERVER.get("url") or "")
     record = _read_state()
     if record is not None and _alive(int(record.get("pid", -1))):
@@ -601,7 +607,7 @@ def _use_existing(
         _connect_described(loaded, tokenizer)
     else:
         _connect_remote(url, tokenizer, mode)
-    print(f"server already loaded at {url}; not loading again", flush=True)
+    logger.info("server already loaded at %s; not loading again", url)
     return True
 
 

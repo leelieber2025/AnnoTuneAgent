@@ -1,14 +1,10 @@
 import json
 
 from annotuneagent.decide import (
-    SYSTEM_ML,
     SYSTEM_NAME,
     check_proposal,
     cluster_payload,
-    ml_stat_row,
-    ml_user,
     parse_decision,
-    parse_ml,
     payload_agreement,
     propose_hypotheses,
     trial_support,
@@ -76,25 +72,6 @@ def test_check_escalates_when_two_alternatives_are_clean():
     assert result["action"] == "escalate"
 
 
-def test_ml_user_keeps_negative_marker_measurements():
-    from annotuneagent.decide import ml_user_from_hits
-
-    payload = {
-        "species": "human",
-        "tissue": "blood",
-        "stage": "",
-        "dictionary_hits": [{"name": "T", "genes": ["CD3E"]}],
-    }
-    hypothesis = Hypothesis("T", positive=("CD3E",), negative=("MS4A1",))
-    measurements = {
-        "CD3E": {"gene": "CD3E", "logfc": 2.0, "pct_in": 0.9, "pct_out": 0.1},
-        "MS4A1": {"gene": "MS4A1", "logfc": -1.0, "pct_in": 0.05, "pct_out": 0.4},
-    }
-    user = ml_user_from_hits(payload, [hypothesis], measurements, [measurements["CD3E"]])
-    rows = {row[0]: row for row in user["marker_measurements"]}
-    assert rows["MS4A1"] == ["MS4A1", -1.0, 0.05, 0.4]
-
-
 def test_hit_order_ignores_the_file_name():
     from annotuneagent.decide import ranked_payload
 
@@ -110,22 +87,6 @@ def test_hit_order_ignores_the_file_name():
     assert names == [item["name"] for item in copied["dictionary_hits"]]
     assert names == [item["name"] for item in api["dictionary_hits"]]
     assert names != ["A", "B", "C", "D"]
-
-
-def test_unmeasured_negative_is_a_null_measurement():
-    genes = [{"gene": "CD3E", "logfc": 2.0, "pct_in": 0.9, "pct_out": 0.1}]
-    user = ml_user(
-        "human",
-        "blood",
-        "",
-        genes,
-        [("T cell", ["CD3E"], ["MS4A1", "TRDC"])],
-        {"CD3E": {"gene": "CD3E", "logfc": 2.0, "pct_in": 0.9, "pct_out": 0.1}},
-    )
-    assert user["candidates"][0][3][6] == 2
-    rows = {row[0]: row for row in user["marker_measurements"]}
-    assert rows["MS4A1"] == ["MS4A1", None, None, None]
-    assert rows["TRDC"] == ["TRDC", None, None, None]
 
 
 def test_enriched_support_gene_is_listed_and_a_low_one_is_not():
@@ -185,7 +146,6 @@ def test_t_subtype_without_a_receptor_is_not_a_hit():
 def test_name_outside_the_hit_list_abstains():
     text = '{"action": "retest", "names": ["NK cell"]}'
     assert parse_decision(text, {"sensory neuron"}).action == "escalate"
-    assert parse_ml('{"names": ["NK cell"]}', {"sensory neuron"}).status == "escalate"
 
 
 def test_parse_decision_keeps_only_allowed_names():
@@ -214,28 +174,16 @@ def test_propose_uses_enriched_genes():
     assert [item.name for item in proposed] == ["B cell"]
 
 
-def test_parse_ml_accepts_names_and_escalate():
-    named = parse_ml('{"names":["hepatocyte"]}', {"hepatocyte"})
-    assert named.status == "named"
-    assert named.names == ("hepatocyte",)
-    assert parse_ml('{"action":"escalate"}').status == "escalate"
+def test_trial_support_requires_detection():
     try:
         parse_decision('{"names":["hepatocyte"]}')
     except ValueError as exc:
         assert "unknown action" in str(exc)
     else:
-        raise AssertionError("name parser accepted an ml success")
+        raise AssertionError("name parser accepted a reply without action")
     positive = [{"gene": "ALB", "logfc": 25.0, "pct_in": 0.01, "pct_out": 0.0}]
-    stats = ml_stat_row(positive, [], {row["gene"]: row for row in positive})
-    assert stats[1] == 1
     trial = trial_support(positive, ["PTPRC"], {})
     assert trial["n_positive_supported_detected"] == 0
-    user = ml_user(
-        "human", "liver", "", positive, [("hepatocyte", ["ALB"], [])], {"ALB": positive[0]}
-    )
-    assert "ml_trial" not in user
-    assert user["candidate_stat_columns"][-1] == "mean_positive_logfc"
-    assert "names" in SYSTEM_ML
 
 
 def test_cluster_payload_lists_genes_and_dictionary_hits():
@@ -274,7 +222,7 @@ def test_cluster_payload_lists_genes_and_dictionary_hits():
     assert set(wilcox) == set(payload)
     assert payload_agreement(payload, wilcox)["same_top25_order"] is True
     assert "CD4 T" in {item["name"] for item in payload["dictionary_hits"]}
-    assert SYSTEM_NAME != SYSTEM_ML
+    assert "dictionary_hits" in SYSTEM_NAME
 
 
 def test_marker_entry_without_a_name_is_a_value_error():
@@ -292,11 +240,10 @@ def test_marker_entry_without_a_name_is_a_value_error():
 
 
 def test_no_hits_means_no_name_is_allowed():
-    from annotuneagent.decide import parse_decision, parse_ml
+    from annotuneagent.decide import parse_decision
 
     named = json.dumps({"action": "retest", "names": ["invented cell"]})
     assert parse_decision(named, set()).action == "escalate"
-    assert parse_ml(json.dumps({"names": ["invented cell"]}), set()).status == "escalate"
 
 
 def test_chat_reply_without_choices_is_a_runtime_error(monkeypatch):

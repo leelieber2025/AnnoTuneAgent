@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection
+from typing import Any
 
 from anndata import AnnData
 
@@ -32,7 +33,7 @@ def annotate(
     hypotheses: list[Hypothesis],
     *,
     min_margin: float = DEFAULT_MIN_MARGIN,
-    ranker: object | None = None,
+    ranker: Any = None,
     conformal_q: float | None = None,
     clusters: Collection[str] | None = None,
 ) -> list[dict[str, object]]:

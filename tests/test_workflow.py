@@ -172,7 +172,6 @@ def test_open_local_passes_the_callers_tokenizer(monkeypatch):
     monkeypatch.setattr("annotuneagent.local_lora.open_adapters", fake)
     chain = ModelChain(
         name=TaskEndpoint(adapter="name.gguf", base="base.gguf", tokenizer="/tok", maxlen=2048),
-        ml=TaskEndpoint(adapter="ml.gguf", base="base.gguf", tokenizer="/tok", maxlen=8192),
     )
     from annotuneagent.workflow import _open_local
 
@@ -188,7 +187,6 @@ def test_open_local_rejects_mixed_callback_and_adapter():
 
     chain = ModelChain(
         name=TaskEndpoint(ask=lambda payload: payload, adapter="name.gguf", base="base.gguf"),
-        ml=TaskEndpoint(adapter="ml.gguf", base="base.gguf"),
     )
     with pytest.raises(ValueError, match="cannot be combined with ask callbacks"):
         _open_local(chain)
@@ -198,13 +196,13 @@ def test_local_models_use_the_given_directory(tmp_path, monkeypatch):
     monkeypatch.delenv("ANNOTUNE_URL", raising=False)
     root = tmp_path / "weights"
     chain = local_models(root, tokenizer="/tok")
-    for endpoint in (chain.name, chain.ml):
-        assert endpoint.adapter is not None
-        assert Path(endpoint.adapter).is_relative_to(root)
-        assert endpoint.base.endswith(".gguf")
-        assert Path(endpoint.base).is_relative_to(root)
-        assert endpoint.tokenizer == "/tok"
-        assert endpoint.server == "http://127.0.0.1:8080"
+    endpoint = chain.name
+    assert endpoint.adapter is not None
+    assert Path(endpoint.adapter).is_relative_to(root)
+    assert endpoint.base.endswith(".gguf")
+    assert Path(endpoint.base).is_relative_to(root)
+    assert endpoint.tokenizer == "/tok"
+    assert endpoint.server == "http://127.0.0.1:8080"
 
 
 def test_local_models_use_the_packaged_tokenizer(tmp_path):
@@ -754,10 +752,9 @@ def test_checked_marker_still_replaces_a_failed_name():
     assert record["hint"] is None
 
 
-def _chain(name, ml):
+def _chain(name, _ml=None):
     return ModelChain(
         name=TaskEndpoint(ask=name),
-        ml=TaskEndpoint(ask=ml),
     )
 
 
@@ -2455,7 +2452,7 @@ def test_local_reply_that_starts_with_http_is_parsed_not_fetched(monkeypatch):
     assert (result, error, fetched) == ("http://not-a-url", None, [])
 
 
-def test_url_ml_uses_10240_when_maxlen_is_omitted():
+def test_url_name_uses_2048_when_maxlen_is_omitted():
     from annotuneagent.workflow import _invoke
 
     seen = {}
@@ -2471,10 +2468,10 @@ def test_url_ml_uses_10240_when_maxlen_is_omitted():
         fetch,
         lambda *_a: pytest.fail("a URL endpoint must not parse local text"),
         "system",
-        "ml",
+        "name",
     )
     assert result == "ok" and error is None
-    assert seen["maxlen"] == 10240
+    assert seen["maxlen"] == 2048
 
 
 def test_explicit_maxlen_is_kept():

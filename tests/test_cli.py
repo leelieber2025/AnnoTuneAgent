@@ -147,7 +147,7 @@ def test_cli_prepare_prints_install_line_when_scvi_is_missing(tmp_path: Path, mo
                 "scvi",
             ]
         )
-        == 0
+        == 2
     )
     assert "scvi is not installed. Install it with:" in capsys.readouterr().out
     assert not out.exists()
@@ -477,8 +477,6 @@ def test_cli_local_models_load_only_name_and_ml(tmp_path: Path, monkeypatch):
                 "base.gguf",
                 "--name-adapter",
                 "name.gguf",
-                "--ml-adapter",
-                "ml.gguf",
             ]
         )
         == 0
@@ -544,8 +542,6 @@ def test_cli_model_nominates_a_dictionary_type_and_writes_it(tmp_path: Path, mon
                 "author",
                 "--name-url",
                 "http://127.0.0.1:10",
-                "--ml-url",
-                "http://127.0.0.1:11",
             ]
         )
         == 0
@@ -596,8 +592,6 @@ def test_cli_model_path_saves_unresolved_cells(tmp_path: Path, monkeypatch):
                 str(labeled),
                 "--name-url",
                 "http://localhost:9932",
-                "--ml-url",
-                "http://localhost:9933",
             ]
         )
         == 0
@@ -650,8 +644,6 @@ def test_cli_writes_a_marker_name_that_name_and_ml_repeat(tmp_path: Path, monkey
                 str(labeled),
                 "--name-url",
                 "http://localhost:9932",
-                "--ml-url",
-                "http://localhost:9933",
             ]
         )
         == 0
@@ -687,3 +679,75 @@ def test_cli_stops_before_any_work_when_the_report_cannot_be_written(tmp_path, c
         )
     assert stopped.value.code == 2
     assert "cannot create" in capsys.readouterr().err
+
+
+def test_cli_uses_builtin_dictionary_when_only_species_is_given(tmp_path: Path):
+    genes = ["CD3E", "CD3D", "TRAC", "MS4A1", "CD79A", "CD79B"]
+    x = np.zeros((40, len(genes)), dtype=float)
+    x[:20, :3] = 5.0
+    x[20:, 3:] = 5.0
+    adata = AnnData(X=x, obs={"leiden": ["0"] * 20 + ["1"] * 20})
+    adata.var_names = genes
+    adata.uns["log1p"] = {"base": None}
+    src = tmp_path / "clustered.h5ad"
+    out = tmp_path / "result.json"
+    with ad.settings.override(allow_write_nullable_strings=True):
+        adata.write_h5ad(src)
+    assert (
+        main(
+            [
+                "--input",
+                str(src),
+                "--cluster-key",
+                "leiden",
+                "--species",
+                "human",
+                "--output",
+                str(out),
+            ]
+        )
+        == 0
+    )
+    report = json.loads(out.read_text())
+    labels = {row["cluster"]: row["written_label"] for row in report["records"]}
+    assert labels["0"] == "T cell"
+    assert labels["1"] == "B cell"
+
+
+def test_cli_rejects_missing_cluster_key_before_reading_input(tmp_path: Path, capsys):
+    with pytest.raises(SystemExit) as stopped:
+        main(
+            [
+                "--input",
+                str(tmp_path / "does_not_exist.h5ad"),
+                "--species",
+                "human",
+                "--output",
+                str(tmp_path / "out.json"),
+            ]
+        )
+    assert stopped.value.code == 2
+    assert "--cluster-key is required" in capsys.readouterr().err
+
+
+def test_plot_marker_panels_closes_saved_figure(tmp_path: Path):
+    import matplotlib.pyplot as plt
+
+    from annotuneagent.marker_plot import plot_marker_panels
+
+    plt.close("all")
+    x = np.zeros((20, 2), dtype=float)
+    x[:10, 0] = 4.0
+    x[10:, 1] = 4.0
+    adata = AnnData(X=x, obs={"annotune_label": ["T cell"] * 10 + ["B cell"] * 10})
+    adata.var_names = ["CD3E", "MS4A1"]
+    out = tmp_path / "markers.pdf"
+    plot_marker_panels(
+        adata,
+        "annotune_label",
+        {"T cell": ["CD3E"], "B cell": ["MS4A1"]},
+        ["T cell", "B cell"],
+        path=out,
+    )
+    assert out.is_file()
+    assert plt.get_fignums() == []

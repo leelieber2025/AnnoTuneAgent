@@ -23,8 +23,16 @@ The public API is the names below and `annotuneagent.__version__`.
    annotate
    evaluate
    Hypothesis
+   dictionary_hypotheses
+   hypotheses_from_names
+   marker_names
+   suggest_tissues
+   tissue_pages
+   attach
    local_models
    local_server
    ModelChain
    TaskEndpoint
+   fit_ranker
+   conformal_quantile
 ```

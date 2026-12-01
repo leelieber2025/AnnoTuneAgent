@@ -15,6 +15,7 @@ scVI change the neighbor representation. ``X`` stays log1p.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 import time
@@ -66,10 +67,13 @@ _MULTIPLETS_PER_CELL = {"10k": 0.008 / 1000, "20k": 0.004 / 1000}
 RAW_REQUIRED = "No unfiltered droplet matrix. Pass raw, or leave AmbiDose off."
 
 
+logger = logging.getLogger(__name__)
+
+
 @contextmanager
 def _timed(name: str) -> Iterator[dict[str, str]]:
-    """Print a step when it starts and its elapsed seconds when it finishes."""
-    print(f"{name} ...", flush=True)
+    """Log a step when it starts and its elapsed seconds when it finishes."""
+    logger.info("%s ...", name)
     started = time.perf_counter()
     note: dict[str, str] = {}
     try:
@@ -77,7 +81,7 @@ def _timed(name: str) -> Iterator[dict[str, str]]:
     finally:
         detail = note.get("detail", "")
         suffix = f"  {detail}" if detail else ""
-        print(f"{name}  {time.perf_counter() - started:.1f}s{suffix}", flush=True)
+        logger.info("%s  %.1fs%s", name, time.perf_counter() - started, suffix)
 
 
 def prepare(
@@ -129,7 +133,7 @@ def prepare(
     when no h5 is present), a dict keyed by the sample name in ``batch_key``,
     or one AnnData that has that same column. One sample may be a single h5,
     mtx directory, or AnnData.
-    Each step prints when it starts and how many
+    Each step logs when it starts and how many
     seconds it took. ``show=True`` then prints the QC rules and draws the QC
     figures, the variance elbow, and the UMAP.
     """
@@ -251,6 +255,7 @@ def prepare(
         chosen_pcs = 0
         use_rep = "X_scVI"
         if correction == "scvi+harmony":
+            assert batch_key is not None
             with _timed("prepare  harmony") as note:
                 adata.obsm["X_scVI_harmony"] = _run_harmony(
                     adata.obsm["X_scVI"], adata.obs, batch_key
@@ -299,10 +304,11 @@ def prepare(
         )
     with _timed("prepare  UMAP"):
         sc.tl.umap(adata, random_state=0)
-    print(
-        f"prepare  done  {time.perf_counter() - started:.1f}s  "
-        f"{adata.n_obs} cells, {adata.obs[cluster_key].nunique()} clusters",
-        flush=True,
+    logger.info(
+        "prepare  done  %.1fs  %d cells, %d clusters",
+        time.perf_counter() - started,
+        adata.n_obs,
+        adata.obs[cluster_key].nunique(),
     )
     adata.uns["annotune_prep"] = {
         "species": species,
@@ -469,6 +475,7 @@ def _integrate(adata: AnnData, method: str, batch_key: str | None, n_pcs: int) -
     if method == "none":
         return "X_pca"
     _require_batches(adata, batch_key)
+    assert batch_key is not None
     if method == "harmony":
         _harmony(adata, batch_key, n_pcs)
         return "X_pca_harmony"
@@ -570,7 +577,7 @@ def _denoise(
             raise RuntimeError(f"denoise subset {name} contains more than one sample")
         raw_one = _raw_for_sample(raw, str(name), n_samples=len(names), sample_key=sample_key)
         if len(names) > 1:
-            print(f"prepare  denoise  {name}  {sub.n_obs} cells  {raw_one}", flush=True)
+            logger.info("prepare  denoise  %s  %d cells  %s", name, sub.n_obs, raw_one)
         pieces.append(_denoise_one(sub, raw_one, sample=None if sample_key is None else str(name)))
     if len(pieces) == 1:
         return pieces[0]

@@ -17,6 +17,7 @@ import random
 import urllib.request
 import weakref
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from scipy import sparse
@@ -37,29 +38,6 @@ SYSTEM_NAME = (
 )
 
 SYSTEM_DECIDE = SYSTEM_NAME
-
-SYSTEM_ML = (
-    "You review one cell cluster using measured differential expression and candidate marker panels. "
-    "genes is the full gene list retained by the cluster cache. marker_measurements contains "
-    "every positive and negative marker for the listed candidates that was measured; null means "
-    "the cache has no measurement, not zero expression. The columns are gene, logfc, pct_in, pct_out. "
-    "Each candidate lists all its positive and negative marker names and statistics in the order "
-    "specified by candidate_stat_columns. Use expression direction, detection rates, competing "
-    'candidates, species and tissue. Reply with JSON only: {"names":["candidate name"]} '
-    'or {"action":"escalate"}. Copy a name from candidates; do not invent one.'
-)
-
-ML_MEASUREMENT_COLUMNS = ["gene", "logfc", "pct_in", "pct_out"]
-ML_STAT_COLUMNS = [
-    "n_positive",
-    "n_positive_supported",
-    "n_positive_downregulated",
-    "n_positive_detected",
-    "n_negative",
-    "n_negative_high",
-    "n_negative_unmeasured",
-    "mean_positive_logfc",
-]
 
 _ACTIONS = frozenset({"adopt_subcluster", "retest", "refuse", "escalate"})
 
@@ -142,41 +120,17 @@ def parse_decision(text: str, allowed: set[str] | None = None) -> Decision:
         raise ValueError("retest needs a dictionary name or markers")
     if action != "retest":
         names = ()
-        markers = ()
+        markers = []
     return Decision(action, names, tuple(markers))
 
 
 @dataclass(frozen=True)
 class MlResult:
-    """ML adapter result. ``named`` copied a candidate. ``escalate`` abstains. ``failed`` is not a prediction."""
+    """Check-rule result. ``named`` kept or replaced a candidate. ``escalate`` abstains. ``failed`` is not a prediction."""
 
     status: str
     names: tuple[str, ...] = ()
     error: str | None = None
-
-
-def parse_ml(text: str, allowed: set[str] | None = None) -> MlResult:
-    """Parse an ML reply. A ``names`` list is success. ``action=escalate`` abstains.
-
-    A reply that is not a names list or an escalate action is rejected.
-    """
-    try:
-        payload = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise ValueError("ml reply is not JSON") from exc
-    if not isinstance(payload, dict):
-        raise ValueError("ml reply must be an object")
-    if payload.get("action") == "escalate":
-        return MlResult("escalate")
-    raw_names = payload.get("names")
-    if not isinstance(raw_names, list) or not raw_names:
-        raise ValueError("ml success needs a names list")
-    names = tuple(str(name) for name in raw_names if allowed is None or str(name) in allowed)
-    if not names:
-        if allowed is not None:
-            return MlResult("escalate")
-        raise ValueError("ml names are not in the candidate list")
-    return MlResult("named", names)
 
 
 def propose_hypotheses(
@@ -219,7 +173,7 @@ def _buffer_digest(values) -> bytes:
     flat = arr.reshape(-1)
     if not flat.flags.c_contiguous:
         flat = np.ascontiguousarray(flat)
-    digest.update(memoryview(flat).cast("B"))
+    digest.update(memoryview(flat.data).cast("B"))
     return digest.digest()
 
 
@@ -254,7 +208,7 @@ def wilcoxon_order(adata, cluster_key: str) -> dict[str, list[tuple[str, float]]
     cache_key = id(adata)
     cached = _WILCOXON.get(cache_key)
     if cached is not None and cached[0]() is adata and cached[1] == signature:
-        adata.uns["rank_genes_groups"] = cached[3]
+        adata.uns["rank_genes_groups"] = cached[3]  # type: ignore[union-attr]
         return cached[2]
     if adata.obs[cluster_key].nunique() < 2:
         raise ValueError("wilcoxon needs at least two clusters")
@@ -342,7 +296,7 @@ def ranked_payload(
     genes: list[dict[str, object]] = [
         {"gene": gene, "logfc": round(change, 1)} for gene, change in order[:GENE_HEAD]
     ]
-    scored: list[tuple[float, str, list[str]]] = []
+    scored: list[tuple[float, str, list[str], Hypothesis]] = []
     for item in hypotheses:
         chosen: list[str] = []
         total = 0.0
@@ -512,7 +466,7 @@ def _rounded_measurement(gene: str, row: dict) -> dict:
     }
 
 
-# The ML message keeps this many leading positive genes, then every other
+# Retained gene rows keep this many leading positive genes, then every other
 # positive dictionary marker.
 CACHE_HEAD = 24
 
@@ -522,7 +476,7 @@ def retained_measurements(
     hypotheses: list[Hypothesis],
     measurements: dict[str, dict],
 ) -> list[dict]:
-    """Gene rows kept for the ML message, rounded to 3 decimals."""
+    """Leading positive genes and positive dictionary markers, rounded to 3 decimals."""
     rows: list[dict] = []
     have: set[str] = set()
     for row in positive:
@@ -547,57 +501,13 @@ def retained_measurements(
     return rows
 
 
-def ml_user_from_hits(
-    action_payload: dict[str, object],
-    hypotheses: list[Hypothesis],
-    measurements: dict[str, dict],
-    positive: list[dict],
-) -> dict[str, object]:
-    """ML user message. No marker field.
-
-    ``positive`` is the Wilcoxon-ordered positive gene list. The emitted gene
-    list is the retained list, not that whole list. Candidate order follows
-    ``dictionary_hits``. Statistics use the unrounded measurement of each
-    positive and negative marker.
-    """
-    by_name = {item.name: item for item in hypotheses}
-    genes = retained_measurements(positive, hypotheses, measurements)
-    precise = {str(row["gene"]): row for row in genes}
-    for item in hypotheses:
-        for gene in (*item.positive, *item.negative):
-            src = measurements.get(gene)
-            if src is None:
-                continue
-            precise[gene] = {
-                "gene": gene,
-                "logfc": float(src["logfc"]),
-                "pct_in": float(src["pct_in"]),
-                "pct_out": float(src["pct_out"]),
-            }
-    panels = []
-    for hit in action_payload.get("dictionary_hits") or []:
-        item = by_name.get(str(hit["name"]))
-        if item is None:
-            continue
-        measured = [gene for gene in item.positive if gene in measurements]
-        panels.append((item.name, measured, list(item.negative)))
-    return ml_user(
-        str(action_payload.get("species") or ""),
-        str(action_payload.get("tissue") or ""),
-        str(action_payload.get("stage") or ""),
-        genes,
-        panels,
-        precise,
-    )
-
-
-def payload_agreement(runtime: dict[str, object], wilcoxon: dict[str, object]) -> dict[str, object]:
+def payload_agreement(runtime: dict[str, Any], wilcoxon: dict[str, Any]) -> dict[str, object]:
     """Overlap of the two rankings. A mismatch is a contract gap, not a model error."""
 
-    def ranked(payload: dict[str, object]) -> list[str]:
+    def ranked(payload: dict[str, Any]) -> list[str]:
         return [str(item["gene"]) for item in list(payload["genes"])[:GENE_HEAD]]
 
-    def hits(payload: dict[str, object]) -> list[tuple[str, tuple[str, ...]]]:
+    def hits(payload: dict[str, Any]) -> list[tuple[str, tuple[str, ...]]]:
         return [
             (str(item["name"]), tuple(str(gene) for gene in item["genes"]))
             for item in list(payload["dictionary_hits"])
@@ -622,8 +532,7 @@ def payload_agreement(runtime: dict[str, object], wilcoxon: dict[str, object]) -
 def user_text(task: str, payload: dict | str) -> str:
     """Serialize one user message.
 
-    The name task uses spaced JSON. ML uses compact JSON.
-    A string is sent unchanged.
+    The name task uses spaced JSON. A string is sent unchanged.
     """
     if isinstance(payload, str):
         return payload
@@ -668,7 +577,7 @@ def post_chat(
         raise RuntimeError(f"chat reply has no message content: {str(data)[:200]}") from exc
 
 
-def hit_names(payload: dict[str, object]) -> set[str]:
+def hit_names(payload: dict[str, Any]) -> set[str]:
     return {str(item["name"]) for item in payload.get("dictionary_hits") or []}
 
 
@@ -696,57 +605,8 @@ def fetch_name(
     return parse_decision(text, hit_names(payload))
 
 
-def candidate_names(payload: dict[str, object]) -> set[str]:
-    names: set[str] = set()
-    for item in payload.get("candidates") or []:
-        if isinstance(item, list) and item:
-            names.add(str(item[0]))
-        elif isinstance(item, dict) and item.get("name"):
-            names.add(str(item["name"]))
-    return names
-
-
-def fetch_ml(
-    url: str,
-    payload: dict[str, object],
-    timeout: float | None = None,
-    *,
-    maxlen: int = 10240,
-    tokenizer: str | None = None,
-    system: str | None = None,
-) -> MlResult:
-    """ML task on ``/completion``. One adapter is enabled for this request."""
-    from .local_lora import complete_url
-
-    text = complete_url(
-        url,
-        "ml",
-        system or SYSTEM_ML,
-        payload,
-        maxlen=maxlen,
-        timeout=timeout,
-        tokenizer=tokenizer,
-    )
-    return parse_ml(text, candidate_names(payload))
-
-
 def _negative_high(row: dict | None) -> bool:
     return row is not None and float(row["logfc"]) >= 1 and float(row["pct_in"]) >= 0.25
-
-
-def ml_stat_row(positive: list[dict], negative: list[str], measurements: dict[str, dict]) -> list:
-    """Training stat columns. Raw logfc is unchanged, including exploded scanpy values."""
-    values = [float(row["logfc"]) for row in positive]
-    return [
-        len(positive),
-        sum(float(row["logfc"]) > SUPPORT_LOGFC for row in positive),
-        sum(float(row["logfc"]) < 0 for row in positive),
-        sum(float(row["pct_in"]) >= 0.05 for row in positive),
-        len(negative),
-        sum(_negative_high(measurements.get(gene)) for gene in negative),
-        sum(gene not in measurements for gene in negative),
-        (sum(values) / len(values)) if values else None,
-    ]
 
 
 def check_proposal(
@@ -791,7 +651,7 @@ def check_proposal(
 
 
 def trial_support(positive: list[dict], negative: list[str], measurements: dict[str, dict]) -> dict:
-    """Detection-aware support. This is not written into the ML user message."""
+    """Detection-aware support for marker measurements."""
     detected = [
         row
         for row in positive
@@ -804,42 +664,4 @@ def trial_support(positive: list[dict], negative: list[str], measurements: dict[
         "mean_detected_logfc": mean,
         "n_negative_high": blocked,
         "blocked_by_negative": blocked > 0,
-    }
-
-
-def _measured(row: dict | None, gene: str) -> list:
-    if row is None:
-        return [gene, None, None, None]
-    return [gene, row["logfc"], row["pct_in"], row["pct_out"]]
-
-
-def ml_user(
-    species: str,
-    tissue: str,
-    stage: str,
-    genes: list[dict],
-    panels: list[tuple[str, list[str], list[str]]],
-    measurements: dict[str, dict],
-) -> dict[str, object]:
-    """ML user object. ``panels`` is ``(name, positive genes, negative genes)``."""
-    selected: set[str] = set()
-    candidates = []
-    for name, positive, negative in panels:
-        selected.update(positive)
-        selected.update(negative)
-        rows = [measurements[gene] for gene in positive if gene in measurements]
-        candidates.append(
-            [name, list(positive), list(negative), ml_stat_row(rows, negative, measurements)]
-        )
-    return {
-        "species": species,
-        "tissue": tissue,
-        "stage": stage,
-        "measurement_columns": list(ML_MEASUREMENT_COLUMNS),
-        "genes": [_measured(row, str(row["gene"])) for row in genes],
-        "marker_measurements": [
-            _measured(measurements.get(gene), gene) for gene in sorted(selected)
-        ],
-        "candidate_stat_columns": list(ML_STAT_COLUMNS),
-        "candidates": candidates,
     }

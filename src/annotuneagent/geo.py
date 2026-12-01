@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import gzip
+import logging
 import re
 import shutil
 import urllib.request
@@ -17,6 +18,8 @@ from types import MappingProxyType
 import anndata as ad
 import scanpy as sc
 from anndata import AnnData
+
+logger = logging.getLogger(__name__)
 
 _ACCESSION = re.compile(r"GSE\d+", re.IGNORECASE)
 _TIME = re.compile(r"^(?:d|day|dpi)[\s_-]?(\d+)$", re.IGNORECASE)
@@ -147,9 +150,10 @@ def read_geo(
     _check_groups(series, records, override)
     if not explained and not override:
         names = ", ".join(item.title for item in chosen)
-        print(
-            f"{series}: {names} share one recorded condition. Pass groups to name them.",
-            flush=True,
+        logger.warning(
+            "%s: %s share one recorded condition. Pass groups to name them.",
+            series,
+            names,
         )
     labels = _apply_groups(chosen, labels, override)
     extra = _parse_obs(series, obs, records)
@@ -176,12 +180,15 @@ def read_geo(
             if name not in assigned:
                 _put_obs(piece, assigned, name, text)
         for column, mapping in extra.items():
-            text = _mapped_label(item, mapping)
-            if text is not None:
-                _put_obs(piece, assigned, column, text)
-        print(
-            f"{item.title}: {piece.shape}  {item.gsm}  group {labels[item.title]}",
-            flush=True,
+            mapped_text = _mapped_label(item, mapping)
+            if mapped_text is not None:
+                _put_obs(piece, assigned, column, mapped_text)
+        logger.info(
+            "%s: %s  %s  group %s",
+            item.title,
+            piece.shape,
+            item.gsm,
+            labels[item.title],
         )
         pieces[item.title] = piece
     merged = ad.concat(pieces, label="sample", index_unique="-", join="outer", merge="same")
@@ -443,7 +450,7 @@ def _starts_key(text: str, name: str) -> bool:
 
 
 def _key_at(text: str, name: str) -> list[int]:
-    found = []
+    found: list[int] = []
     start = 0
     while True:
         index = text.find(name, start)

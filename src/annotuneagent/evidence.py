@@ -201,7 +201,9 @@ def marker_statistics(
             raise ValueError("`x` and `y` must be of nonzero size.")
         codes[mask] = np.int32(cluster)
         n_in[cluster] = count
-    empty = [{} for _ in range(n_clusters)]
+    empty: list[dict[str, tuple[float, float, float, float, float, float]]] = [
+        {} for _ in range(n_clusters)
+    ]
     if n_genes == 0:
         return empty
     require_unique_var_names(adata)

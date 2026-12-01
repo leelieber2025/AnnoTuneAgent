@@ -226,8 +226,9 @@ def parents_for(
     """Map a type to its parent when the selected rows define one."""
     chosen = marker_names(species, tissue) if names is None else names
     by_name = {entry.cell_type: entry for entry in _available(species, tissue)}
-    return {
-        name: by_name[name].parent
-        for name in chosen
-        if name in by_name and by_name[name].parent is not None
-    }
+    result: dict[str, str] = {}
+    for name in chosen:
+        entry = by_name.get(name)
+        if entry is not None and entry.parent is not None:
+            result[name] = entry.parent
+    return result

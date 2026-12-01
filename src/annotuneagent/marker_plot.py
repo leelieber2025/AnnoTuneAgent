@@ -121,7 +121,13 @@ def select_marker_panels(
                 }
             )
         eligible = [row for row in rows if row["reason"] is None]
-        eligible.sort(key=lambda row: (-row["specificity_logfc"], -row["pct_in"], row["gene"]))
+        eligible.sort(
+            key=lambda row: (
+                -float(row["specificity_logfc"]),  # type: ignore[arg-type]
+                -float(row["pct_in"]),  # type: ignore[arg-type]
+                str(row["gene"]),
+            )
+        )
         chosen = eligible[:MAX_MARKERS_PER_TYPE]
         for row in chosen:
             row["selected"] = True
@@ -133,7 +139,13 @@ def select_marker_panels(
             # The type is still drawn, with its best cited genes, so the figure
             # shows what was checked. These rows stay selected=False.
             measured = [row for row in rows if "specificity_logfc" in row]
-            measured.sort(key=lambda row: (-row["specificity_logfc"], -row["pct_in"], row["gene"]))
+            measured.sort(
+                key=lambda row: (
+                    -float(row["specificity_logfc"]),  # type: ignore[arg-type]
+                    -float(row["pct_in"]),  # type: ignore[arg-type]
+                    str(row["gene"]),
+                )
+            )
             if measured:
                 panels[name] = [str(row["gene"]) for row in measured[:MAX_MARKERS_PER_TYPE]]
         checks[name] = rows
@@ -171,7 +183,12 @@ def plot_marker_panels(
         return None
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    plot.fig.savefig(str(target), bbox_inches="tight")
+    try:
+        plot.fig.savefig(str(target), bbox_inches="tight")
+    finally:
+        import matplotlib.pyplot as plt
+
+        plt.close(plot.fig)
     return str(target)
 
 

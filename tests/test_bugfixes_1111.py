@@ -16,7 +16,7 @@ from anndata import AnnData
 import annotuneagent as ata
 import annotuneagent.local_lora as ll
 from annotuneagent import Hypothesis
-from annotuneagent.decide import Decision, MlResult
+from annotuneagent.decide import Decision
 
 
 @pytest.fixture(autouse=True)
@@ -307,7 +307,6 @@ _HYPOTHESES = [
 def _ask_models():
     return ata.ModelChain(
         name=ata.TaskEndpoint(ask=lambda payload: Decision("escalate")),
-        ml=ata.TaskEndpoint(ask=lambda payload: MlResult("escalate")),
     )
 
 
@@ -346,14 +345,10 @@ def test_stubbed_model_calls_skip_the_tokenizer_check(monkeypatch):
         importlib.util, "find_spec", lambda name, *a: None if name == "jinja2" else real(name, *a)
     )
     monkeypatch.setattr(workflow, "fetch_name", lambda *_a, **_k: Decision("escalate"))
-    url = ata.ModelChain(
-        name=ata.TaskEndpoint(url="http://h:8080"), ml=ata.TaskEndpoint(url="http://h:8080")
-    )
+    url = ata.ModelChain(name=ata.TaskEndpoint(url="http://h:8080"))
     workflow._require_model_imports(url)
     monkeypatch.setattr("annotuneagent.local_lora.complete", lambda *_a, **_k: "{}")
-    local = ata.ModelChain(
-        name=ata.TaskEndpoint(adapter="name.gguf"), ml=ata.TaskEndpoint(adapter="ml.gguf")
-    )
+    local = ata.ModelChain(name=ata.TaskEndpoint(adapter="name.gguf"))
     workflow._require_model_imports(local)
 
 
@@ -364,9 +359,7 @@ def test_missing_tokenizer_stack_fails_before_scoring(monkeypatch):
     monkeypatch.setattr(
         importlib.util, "find_spec", lambda name, *a: None if name == "jinja2" else real(name, *a)
     )
-    models = ata.ModelChain(
-        name=ata.TaskEndpoint(url="http://h:8080"), ml=ata.TaskEndpoint(url="http://h:8080")
-    )
+    models = ata.ModelChain(name=ata.TaskEndpoint(url="http://h:8080"))
     with pytest.raises(ImportError, match="annotuneagent\\[models\\]"):
         ata.run(_three_clusters(), "leiden", hypotheses=_HYPOTHESES, models=models)
     # ask callbacks need no tokenizer
@@ -380,7 +373,7 @@ def test_write_h5ad_keeps_the_prepare_report(tmp_path: Path):
 
     adata = _three_clusters()
     adata.uns["annotune_prep"] = {"qc": {"batches": [{"batch": "all", "rules": [{"n": 1}]}]}}
-    with pytest.raises(Exception):
+    with pytest.raises((TypeError, ValueError, OSError)):
         adata.copy().write_h5ad(tmp_path / "plain.h5ad")
     from annotuneagent.prepare import write_h5ad
 

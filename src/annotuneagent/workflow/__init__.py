@@ -1,0 +1,512 @@
+# Copyright 2026 Zhao Li (李钊)
+# Licensed under the Apache License, Version 2.0
+# ruff: noqa: F401
+
+"""Cluster workflow: marker score, the name model, then the check rule."""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Collection
+from pathlib import Path
+from typing import Any
+
+from anndata import AnnData
+
+from ..arbitrate import DEFAULT_MIN_MARGIN
+from ..decide import fetch_name as fetch_name
+from ..decide import propose_hypotheses
+from ..decide import wilcoxon_order as wilcoxon_order
+from ..evidence import cluster_mask, require_unique_var_names
+from ..hypotheses import Hypothesis
+from ..marker_plot import (
+    MAX_MARKERS_PER_TYPE,
+    MAX_PVALUE,
+    MIN_LOGFC,
+    MIN_PCT_IN,
+    plot_marker_panels,
+    select_marker_panels,
+)
+from ..markers import parents_for as parents_for
+from ..markers import tissue_pages
+from ..prepare import _timed, doublet_summary
+from ..votes import gene_vote as gene_vote
+from ..votes import panel_vote as panel_vote
+from .models import (
+    ModelChain,
+    TaskEndpoint,
+    _failure_text,
+    _invoke,
+    _is_runtime_failure,
+    _open_local,
+    _parse_name,
+    _renders_with_tokenizer,
+    _require_model_imports,
+    _run_models,
+    _task_maxlen,
+    _trial_for,
+    local_models,
+)
+from .neighbors import (
+    _add_links,
+    _apply_neighbor_titles,
+    _apply_votes,
+    _coarsest,
+    _connectivity_ratios,
+    _drop_ribosomal_clusters,
+    _fill_blank_labels_by_umap,
+    _join_hint,
+    _label_groups,
+    _linked_clusters,
+    _logfc_by_cluster,
+    _min_point_distance,
+    _neighbor_vote,
+    _other_calls,
+    _ribosomal_gene,
+    _ribosomal_signature,
+    _title_from_clear_neighbors,
+    _title_is_clear,
+    _umap_adjacency,
+    _umap_spacing,
+    _withdraw_title,
+)
+from .reporting import (
+    _attach_queries,
+    _cluster_order,
+    _cluster_query,
+    _cluster_row,
+    _cluster_rows,
+    _needs_query,
+    _one_donor,
+    _print_dropped,
+    _print_queries,
+    _print_review,
+    _record_query,
+    _review_priority,
+    _review_rows,
+    _show_annotation,
+    _unit_key,
+    annotation_code,
+    merge_same_labels,
+)
+from .rules import (
+    LABEL_KEY,
+    MIN_AUTOLABEL_CELLS,
+    MIN_SUBCLUSTER_CELLS,
+    _agreed_model_name,
+    _also_clean,
+    _check_agreed,
+    _checked_name,
+    _choose_label,
+    _components,
+    _detected_programs,
+    _dictionary_gap,
+    _finest,
+    _flag_labels_without_markers,
+    _guard_written_label,
+    _is_descendant,
+    _keep_gap_name,
+    _keep_named_child,
+    _label_is_specific,
+    _lineage_resources,
+    _load_lineage,
+    _mait_instead_of_effector_cd8,
+    _marker_call,
+    _marker_judgment,
+    _marker_past_broad_type,
+    _marker_score,
+    _marker_when_agreed_program_is_off,
+    _mixed_programs,
+    _model_name,
+    _monocyte_over_platelet,
+    _name_and_marker_name,
+    _ontology_note,
+    _outside,
+    _prefer_endothelial,
+    _program_hint,
+    _program_hold,
+    _proposal_name,
+    _row_support,
+    _same_lineage,
+    _specific_marker_against_absent_program,
+    _split_against,
+    _sync_guard,
+    _t_arm,
+    _t_cell_if_both_arms,
+    _unexplained_hint,
+    cytotoxic_mixture,
+    ontology_raw_labels,
+    settle_cluster,
+)
+from .subcluster import (
+    _SPLIT_SCORE_KEY,
+    SILHOUETTE_SAMPLE,
+    SUBCLUSTER_KEY,
+    SUBCLUSTER_RESOLUTIONS,
+    _annotate,
+    _annotate_split_children,
+    _assign_labels,
+    _child_label_map,
+    _children_labeled,
+    _collapse_uniform_splits,
+    _endothelial_pericyte_calls,
+    _in_matrix,
+    _install_split,
+    _publish_child_records,
+    _replace_record,
+    _resolved_labels,
+    _retest_hypotheses,
+    _split_lineage_disagreements,
+    _subcluster,
+    _subcluster_resolutions,
+    _variable_genes,
+    _withhold_shared_mural,
+    dictionary_hypotheses,
+    kept_names,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def run(
+    adata: AnnData,
+    cluster_key: str,
+    *,
+    species: str | None = None,
+    tissue: str | None = None,
+    hypotheses: list[Hypothesis] | None = None,
+    user_hypotheses: list[Hypothesis] | None = None,
+    min_margin: float = DEFAULT_MIN_MARGIN,
+    ranker: object | None = None,
+    conformal_q: float | None = None,
+    catalog: list[Hypothesis] | None = None,
+    models: ModelChain | None = None,
+    stage: str = "",
+    source: str | None = None,
+    donor: str | None = None,
+    model_clusters: Collection[str] | None = None,
+    subcluster: bool = True,
+    min_subcluster_cells: int = MIN_SUBCLUSTER_CELLS,
+    label_key: str = LABEL_KEY,
+    dotplot_path: Path | str | None = None,
+    show: bool = False,
+) -> dict[str, Any]:
+    """Collect the marker score and the name result, then write the title.
+
+    The marker score and the name model each return a result. The check rule
+    keeps the name, replaces it, or drops it, and the marker score can still
+    name the cluster when the check drops the proposal. The title is a
+    dictionary name. A cluster can stay unnamed. The name model runs when
+    ``models`` is set. It copies a cell-type name from the marker dictionary.
+    The check is not a model. A positive marker supports a type when its log
+    fold change is above 0.5 and it is detected in at least 25% of the
+    cluster. A negative marker blocks a type only when it is that common and
+    its log fold change is at least 1. Clear clusters are written to
+    ``label_key``. Uncertain clusters are subclustered once. A split whose
+    cells all receive one title is dropped. A cluster is also split when the
+    name call and another supported type are different lineages and the
+    children receive more than one title. Children of that split are scored
+    against every other cell. When those types are endothelial cell and
+    pericyte, a child that stays unlabeled does not drop the split. A child
+    that is specific for both pericyte and smooth muscle cell is left
+    unlabeled, with the hint ``pericyte or smooth muscle cell``. One specific
+    program is written. A labeled child names every cell in that child.
+    A cluster whose NK and T panels are both specific is split even when the
+    marker score named it, unless the top panel is a specific mature NK T
+    cell. Child labels of that mixture are written only when every child has
+    a label. Each step logs when it starts and how many seconds it took.
+    Every cluster prints a gene query that can be pasted into another model.
+    Each remaining child prints one too, with its marker judgment and the
+    genes enriched against the other cells. A local server started for the
+    name adapter stays loaded after this call.
+
+    With ``models``, the name model is asked for every cluster, or only those
+    in ``model_clusters``. That includes clusters the marker score already
+    named. The check rule can write a different title.
+
+    ``adata`` is changed in place. The only annotation column added is
+    ``label_key``. ``annotune_sub`` is added only when a cluster stays split,
+    and a column from an earlier run is removed first. Status and hints stay
+    on the report. It also sets ``uns['log1p']`` when the
+    matrix passes the log1p check, and ``uns['rank_genes_groups']`` when it
+    runs Wilcoxon.
+    """
+    if hypotheses is None:
+        if species is None:
+            raise ValueError("species is required when hypotheses are omitted")
+        hypotheses = dictionary_hypotheses(species, tissue, user_hypotheses)
+    elif user_hypotheses:
+        merged = {item.name: item for item in hypotheses}
+        for item in user_hypotheses:
+            merged[item.name] = item
+        hypotheses = list(merged.values())
+    require_unique_var_names(adata)
+    if models is not None:
+        _require_model_imports(models)
+    if SUBCLUSTER_KEY in adata.obs.columns:
+        del adata.obs[SUBCLUSTER_KEY]
+    kept, dropped = _in_matrix(hypotheses, set(map(str, adata.var_names)))
+    if len(kept) < 1:
+        raise ValueError("no hypothesis has its positive markers in var_names")
+    pool = list(catalog) if catalog is not None else list(kept)
+    started = time.perf_counter()
+    with _timed("run  score markers") as note:
+        records = _annotate(adata, cluster_key, kept, min_margin, ranker, conformal_q)
+        labeled = sum(record["status"] == "label" for record in records)
+        note["detail"] = f"{labeled} of {len(records)} clusters labeled"
+    used = {item.name for item in kept}
+    extras: list[Hypothesis] = []
+    seen = set(used)
+    for record in records:
+        if record["status"] == "label":
+            continue
+        for item in propose_hypotheses(pool, list(record["evidence"]["de_not_in_markers"]), seen):
+            if item.name not in seen:
+                extras.append(item)
+                seen.add(item.name)
+    extras, _ = _in_matrix(extras, set(map(str, adata.var_names)))
+    if extras:
+        kept = [*kept, *extras]
+        with _timed("run  score added markers") as note:
+            records = _annotate(adata, cluster_key, kept, min_margin, ranker, conformal_q)
+            note["detail"] = f"{len(extras)} added"
+    children: list[dict[str, object]] = []
+    if subcluster:
+        with _timed("run  subcluster") as note:
+            for record in records:
+                if record["status"] == "label" and not cytotoxic_mixture(record.get("ranking")):
+                    continue
+                mask = cluster_mask(adata, cluster_key, str(record["cluster"]))
+                if int(mask.sum()) < min_subcluster_cells:
+                    continue
+                part = adata[mask].copy()
+                if not _subcluster(part):
+                    continue
+                child_records = _annotate(
+                    part, SUBCLUSTER_KEY, kept, min_margin, ranker, conformal_q
+                )
+                for child in child_records:
+                    child["parent"] = str(record["cluster"])
+                    child["cluster"] = f"{record['cluster']}.{child['cluster']}"
+                _install_split(adata, cluster_key, mask, part, str(record["cluster"]))
+                children.append({"parent": str(record["cluster"]), "records": child_records})
+            note["detail"] = f"{len(children)} clusters"
+    by_parent = {str(item["parent"]): item["records"] for item in children}
+    resolved = _resolved_labels(adata, cluster_key, records, by_parent)
+    with _timed("run  Wilcoxon"):
+        _apply_votes(adata, cluster_key, records, by_parent, kept, resolved, species, tissue)
+    arbitration: list[str] = []
+    added_hypotheses: list[Hypothesis] = []
+    if models is not None:
+        with _timed("run  load models"):
+            _open_local(models)
+        added_hypotheses = _run_models(
+            adata,
+            cluster_key,
+            models,
+            records,
+            kept,
+            pool,
+            resolved,
+            arbitration,
+            species=species or "",
+            tissue=tissue or "",
+            stage=stage,
+            source=source,
+            donor=_one_donor(adata, donor),
+            model_clusters=model_clusters,
+            min_margin=min_margin,
+            ranker=ranker,
+            conformal_q=conformal_q,
+        )
+    dag = label_map = None
+    if species:
+        dag, label_map, _known = _lineage_resources()
+    for record in records:
+        if "final_status" in record or dag is None:
+            continue
+        cluster = str(record["cluster"])
+        current = resolved.get(cluster)
+        if current is not None and set(current) != {cluster}:
+            continue
+        cells = int((adata.obs[cluster_key].astype(str) == cluster).sum())
+        revised = _program_hold(record, cells, species, dag, label_map)
+        if revised is None:
+            continue
+        record.update(revised)
+        if revised["written_label"]:
+            resolved[cluster] = {cluster: str(revised["written_label"])}
+        else:
+            resolved.pop(cluster, None)
+    for record in records:
+        if "final_status" in record:
+            continue
+        cluster = str(record["cluster"])
+        mapping = resolved.get(cluster, {})
+        record["final_status"] = "named" if mapping else "review"
+        record["final_reason"] = (
+            "subcluster_labels"
+            if mapping and set(mapping) != {cluster}
+            else "votes"
+            if mapping and record.get("vote_label") == mapping.get(cluster)
+            else "marker_rule"
+            if mapping
+            else "unresolved_evidence"
+        )
+        record["written_label"] = mapping.get(cluster)
+        record["hint"] = None
+        if not mapping and cytotoxic_mixture(record.get("ranking")):
+            record["final_reason"] = "cytotoxic_mixture"
+            record["hint"] = "NK and T programs are both enriched"
+        _sync_guard(record, resolved, species=species, dag=dag, label_map=label_map)
+    _drop_ribosomal_clusters(
+        adata,
+        cluster_key,
+        records,
+        resolved,
+        species=species,
+        tissue=tissue,
+        hypotheses=[*kept, *added_hypotheses],
+    )
+    _apply_neighbor_titles(adata, cluster_key, records, resolved, species, dag, label_map)
+    _fill_blank_labels_by_umap(adata, cluster_key, records, resolved, species, dag, label_map)
+    if subcluster and models is not None:
+        with _timed("run  split disagreements") as note:
+            before = len(children)
+            _split_lineage_disagreements(
+                adata,
+                cluster_key,
+                records,
+                kept,
+                children,
+                by_parent,
+                resolved,
+                min_margin=min_margin,
+                ranker=ranker,
+                conformal_q=conformal_q,
+                min_subcluster_cells=min_subcluster_cells,
+                species=species,
+                dag=dag,
+                label_map=label_map,
+                arbitration=arbitration,
+            )
+            note["detail"] = f"{len(children) - before} clusters"
+    _attach_queries(adata, cluster_key, records, [*kept, *added_hypotheses], species, tissue)
+    labels = _assign_labels(adata, cluster_key, resolved)
+    written = bool(labels.notna().any())
+    adata.obs[label_key] = labels.astype("category")
+    all_labeled = bool(written) and bool(labels.notna().all())
+    with _timed("run  marker panels") as note:
+        marker_dict, marker_validation, marker_status = select_marker_panels(
+            adata, label_key, species, tissue
+        )
+        rejected_markers: set[str] = set()
+        while True:
+            rejected_markers.update(
+                name
+                for name, status in marker_status.items()
+                if status == "no_marker_passed_expression_check"
+            )
+            if not _flag_labels_without_markers(
+                records,
+                resolved,
+                marker_status,
+                by_parent,
+                species=species or None,
+                dag=dag,
+                label_map=label_map,
+                rejected=rejected_markers,
+            ):
+                break
+            labels = _assign_labels(adata, cluster_key, resolved)
+            written = bool(labels.notna().any())
+            adata.obs[label_key] = labels.astype("category")
+            all_labeled = bool(written) and bool(labels.notna().all())
+            marker_dict, marker_validation, marker_status = select_marker_panels(
+                adata, label_key, species, tissue
+            )
+        _attach_queries(adata, cluster_key, records, [*kept, *added_hypotheses], species, tissue)
+        note["detail"] = f"{len(marker_dict)} types"
+    children = _collapse_uniform_splits(adata, cluster_key, label_key, records, children, resolved)
+    child_records = _publish_child_records(children)
+    if child_records and SUBCLUSTER_KEY in adata.obs.columns:
+        _attach_queries(
+            adata,
+            SUBCLUSTER_KEY,
+            child_records,
+            [*kept, *added_hypotheses],
+            species,
+            tissue,
+            with_judgment=True,
+        )
+    labels = _assign_labels(adata, cluster_key, resolved)
+    written = bool(labels.notna().any())
+    adata.obs[label_key] = labels.astype("category")
+    all_labeled = bool(written) and bool(labels.notna().all())
+    type_order = list(dict.fromkeys(adata.obs[label_key].dropna().astype(str)))
+    plot = (
+        plot_marker_panels(adata, label_key, marker_dict, type_order, dotplot_path)
+        if dotplot_path is not None
+        else None
+    )
+    code = annotation_code(
+        adata,
+        [*records, *(child for item in children for child in item["records"])],  # type: ignore[attr-defined]
+        cluster_key,
+        label_key,
+        marker_dict,
+        type_order,
+    )
+    merged_groups = merge_same_labels(adata, cluster_key, label_key)
+    clusters = _cluster_rows(adata, cluster_key, records, species, children)
+    report = {
+        "records": records,
+        "clusters": clusters,
+        "review": _review_rows(clusters),
+        "dropped_hypotheses": dropped,
+        "subclusters": children,
+        "queue": [
+            str(record["cluster"])
+            for record in records
+            if labels[adata.obs[cluster_key].astype(str) == str(record["cluster"])].isna().any()
+        ],
+        "arbitration": arbitration,
+        "merged": merged_groups,
+        "all_labeled": all_labeled,
+        "written": written,
+        "label_key": label_key if written else None,
+        "dotplot": plot,
+        "marker_dict": marker_dict,
+        "marker_validation": marker_validation,
+        "marker_status": marker_status,
+        "cluster_key": cluster_key,
+        "doublets": doublet_summary(adata.uns.get("annotune_prep")),
+        "tissue": tissue,
+        "tissues": tissue_pages(species) if species else [],
+        "marker_thresholds": {
+            "min_pct_in": MIN_PCT_IN,
+            "min_logfc": MIN_LOGFC,
+            "max_pvalue": MAX_PVALUE,
+            "max_markers_per_type": MAX_MARKERS_PER_TYPE,
+        },
+        "annotation_code": code,
+    }
+    _print_queries(
+        sorted(
+            [*records, *child_records],
+            key=lambda row: _cluster_order(str(row["cluster"])),
+        )
+    )
+    logger.info(
+        "run  done  %.1fs  %d of %d clusters named",
+        time.perf_counter() - started,
+        sum(bool(record.get("written_label")) for record in records),
+        len(records),
+    )
+    if show:
+        _show_annotation(adata, cluster_key, label_key, report)
+        if marker_dict:
+            plot_marker_panels(adata, label_key, marker_dict, type_order)
+        print(code)
+    return report
