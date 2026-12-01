@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.1.9] - 2026-12-01
+
+### Changed
+
+- `ModelChain` holds the name endpoint only. `--ml-url` and `--ml-adapter`
+  are removed. The check rule still keeps, replaces, or drops the name.
+- A CLI run with `--species` and neither `--types` nor `--hypotheses` uses
+  the built-in dictionary. `--cluster-key` is checked before the input is
+  read. A missing optional package exits 2.
+- Samples that share one GEO condition are reported with a warning.
+  A saved marker dot plot closes its figure.
+- The cluster workflow is the `annotuneagent.workflow` package. The public
+  names also include `attach`, `dictionary_hypotheses`,
+  `hypotheses_from_names`, `marker_names`, `suggest_tissues`,
+  `tissue_pages`, `fit_ranker`, and `conformal_quantile`.
+- Lint runs mypy, and ruff also checks bugbear and pyupgrade.
+
 ## [0.1.8] - 2026-11-20
 
 ### Changed
