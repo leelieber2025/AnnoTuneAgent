@@ -2,7 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
-## [Unreleased]
+## [0.1.10] - 2026-12-02
+
+### Changed
+
+- `uns["annotune_prep"]` keeps only the settings needed to read the matrix.
+  QC thresholds, per-sample doublet rows, and cell and gene counts stay off
+  the object. `write_h5ad` writes them to `<stem>_annotune_prep.json`.
 
 ### Added
 

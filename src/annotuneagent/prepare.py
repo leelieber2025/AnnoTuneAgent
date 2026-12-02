@@ -20,6 +20,7 @@ import os
 import sys
 import time
 import warnings
+import weakref
 from collections.abc import Iterator
 from contextlib import contextmanager
 from importlib.util import find_spec
@@ -136,6 +137,13 @@ def prepare(
     Each step logs when it starts and how many
     seconds it took. ``show=True`` then prints the QC rules and draws the QC
     figures, the variance elbow, and the UMAP.
+
+    ``uns["annotune_prep"]`` keeps the settings needed to read the matrix:
+    species, batch column, correction, doublet method, normalization,
+    gene count, component count, and resolution. QC thresholds, per-sample
+    doublet rates, and cell and gene counts stay off the object.
+    ``prep_report`` returns that record in this session.
+    ``write_h5ad`` writes it to ``<stem>_annotune_prep.json``.
     """
     if species not in _SPECIES:
         raise ValueError(f"species must be human or mouse, got {species!r}")
@@ -310,7 +318,7 @@ def prepare(
         adata.n_obs,
         adata.obs[cluster_key].nunique(),
     )
-    adata.uns["annotune_prep"] = {
+    prep = {
         "species": species,
         "batch_key": batch_key,
         "sample_key": sample_key,
@@ -343,18 +351,76 @@ def prepare(
         "qc": qc,
         "doublets": doublets,
     }
+    _remember_prep(adata, prep)
+    adata.uns["annotune_prep"] = _adata_prep(prep)
     if show:
-        _show_prepared(adata, cluster_key)
+        _show_prepared(adata, cluster_key, prep)
     return adata
 
 
-def _show_prepared(adata: AnnData, cluster_key: str) -> None:
+# Settings a later reader needs. QC tables and cell counts stay in the report.
+_ON_ADATA = (
+    "species",
+    "batch_key",
+    "sample_key",
+    "batch_correction",
+    "doublet_method",
+    "denoise",
+    "norm",
+    "scfair",
+    "n_top_genes",
+    "n_pcs",
+    "n_latent",
+    "n_neighbors",
+    "resolution",
+    "resolution_source",
+    "cluster_key",
+)
+# AnnData is unhashable, so this is keyed by id and dropped when the object is freed.
+_PREP_REPORTS: dict[int, dict] = {}
+
+
+def _remember_prep(adata: AnnData, prep: dict) -> None:
+    key = id(adata)
+    _PREP_REPORTS[key] = prep
+
+    def _drop(stored: int = key) -> None:
+        _PREP_REPORTS.pop(stored, None)
+
+    weakref.finalize(adata, _drop)
+
+
+def _adata_prep(prep: dict) -> dict:
+    """Scalar prepare settings that AnnData can store."""
+    kept = {key: prep[key] for key in _ON_ADATA if key in prep}
+    doublets = prep.get("doublets")
+    if isinstance(doublets, dict):
+        kept["doublets"] = {
+            "enabled": doublets.get("enabled"),
+            "method": doublets.get("method"),
+            "n_removed": doublets.get("n_removed"),
+            "chip": doublets.get("chip"),
+        }
+    return kept
+
+
+def prep_report(adata: AnnData) -> dict | None:
+    """Full prepare record for ``adata`` in this session.
+
+    A copy or a loaded ``.h5ad`` does not carry it. ``write_h5ad`` saves it
+    beside the file.
+    """
+    found = _PREP_REPORTS.get(id(adata))
+    return found if isinstance(found, dict) else None
+
+
+def _show_prepared(adata: AnnData, cluster_key: str, prep: dict) -> None:
     import matplotlib.pyplot as plt
 
-    print(_format_filter_report(adata.uns["annotune_prep"]))
+    print(_format_filter_report(prep))
     sc.pl.highest_expr_genes(adata, n_top=20, layer="counts", show=True)
-    _qc_violin(adata)
-    n_pcs = int(adata.uns["annotune_prep"]["n_pcs"])
+    _qc_violin(adata, prep.get("sample_key"))
+    n_pcs = int(prep["n_pcs"])
     if n_pcs:
         ratio = adata.uns["pca"]["variance_ratio"]
         fig, ax = plt.subplots(figsize=(4.2, 3.2))
@@ -369,12 +435,11 @@ def _show_prepared(adata: AnnData, cluster_key: str) -> None:
     sc.pl.umap(adata, color=cluster_key, legend_loc="on data", title=cluster_key, show=True)
 
 
-def _qc_violin(adata: AnnData) -> None:
+def _qc_violin(adata: AnnData, sample_key: str | None) -> None:
     """Gene count, UMI count, and mitochondrial percent, split by sample when present."""
     import matplotlib.pyplot as plt
 
     keys = ["n_genes_by_counts", "total_counts", "pct_counts_mt"]
-    sample_key = adata.uns["annotune_prep"]["qc"].get("sample_key")
     if not sample_key or sample_key not in adata.obs.columns:
         sc.pl.violin(adata, keys, jitter=0.4, multi_panel=True, show=True)
         return
@@ -1220,17 +1285,69 @@ def _qc_threshold_lines(prep: dict) -> list[str]:
     return lines
 
 
-def write_h5ad(adata: AnnData, path) -> None:
-    """Write ``adata`` to ``path``, including the ``prepare`` QC report.
+def _json_ready(value):
+    if isinstance(value, np.generic):
+        return value.item()
+    raise TypeError(f"{type(value).__name__} is not JSON serializable")
 
-    ``uns["annotune_prep"]`` holds lists of per-sample dictionaries, which
-    ``AnnData.write_h5ad`` cannot store. The copy that is written keeps that
-    report as a JSON string; read it back with ``json.loads``. ``adata``
-    itself is not changed.
+
+_REPORT_KEYS = (
+    "raw",
+    "scvi_model_dir",
+    "nmads",
+    "max_pct_mt",
+    "n_cells_in",
+    "n_cells_denoise",
+    "n_cells_after_denoise",
+    "n_cells_qc",
+    "n_cells_doublet",
+    "n_cells_out",
+    "n_genes_in",
+    "n_genes_denoise",
+    "n_genes_unobserved",
+    "n_genes_out",
+    "qc",
+)
+
+
+def _prep_for_write(adata: AnnData) -> dict | None:
+    """Full record when this session still has it, otherwise a legacy ``uns`` blob."""
+    full = prep_report(adata)
+    if full is not None:
+        return full
+    stored = adata.uns.get("annotune_prep")
+    if isinstance(stored, str):
+        stored = json.loads(stored)
+    if not isinstance(stored, dict):
+        return None
+    doublets = stored.get("doublets")
+    has_batches = isinstance(doublets, dict) and "batches" in doublets
+    if has_batches or any(key in stored for key in _REPORT_KEYS):
+        return stored
+    return None
+
+
+def write_h5ad(adata: AnnData, path) -> None:
+    """Write ``adata`` to ``path`` and the prepare report beside it.
+
+    The ``.h5ad`` keeps the short ``uns["annotune_prep"]`` record. QC
+    thresholds, per-sample doublet rows, and cell and gene counts are written
+    to ``<stem>_annotune_prep.json`` in the same folder. ``adata`` itself is
+    not changed.
     """
     saved = adata.copy()
-    if isinstance(saved.uns.get("annotune_prep"), dict):
-        saved.uns["annotune_prep"] = json.dumps(saved.uns["annotune_prep"])
+    path = Path(path)
+    full = _prep_for_write(adata)
+    if full is not None:
+        path.with_name(f"{path.stem}_annotune_prep.json").write_text(
+            json.dumps(full, indent=2, default=_json_ready) + "\n",
+            encoding="utf-8",
+        )
+        kept = _adata_prep(full)
+        if kept:
+            saved.uns["annotune_prep"] = kept
+        else:
+            saved.uns.pop("annotune_prep", None)
     with ad.settings.override(allow_write_nullable_strings=True):
         saved.write_h5ad(path)
 

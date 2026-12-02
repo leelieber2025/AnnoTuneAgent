@@ -15,6 +15,7 @@ from annotuneagent.prepare import (
     _on_count_scale,
     annotation_resolution,
     elbow_count,
+    prep_report,
     prepare,
 )
 
@@ -212,12 +213,15 @@ def test_prepare_clusters_integer_counts_without_denoise():
     assert prep["n_pcs"] == 5
     assert prep["n_top_genes"] == 39
     assert prep["norm"] == "log1p"
+    assert "qc" not in prep
     assert "X_umap" in adata.obsm
-    assert prep["n_cells_out"] == prep["n_cells_in"] - prep["n_cells_qc"]
-    assert prep["qc"]["max_pct_mt_percent"] is None
-    assert prep["n_genes_out"] == prep["n_genes_in"] - prep["n_genes_unobserved"]
+    full = prep_report(adata)
+    assert full["n_cells_out"] == full["n_cells_in"] - full["n_cells_qc"]
+    assert full["qc"]["max_pct_mt_percent"] is None
+    assert full["n_genes_out"] == full["n_genes_in"] - full["n_genes_unobserved"]
     assert prep["batch_correction"] == "none"
-    assert prep["doublets"] == {"enabled": False, "method": None, "n_removed": 0, "batches": []}
+    assert prep["doublets"] == {"enabled": False, "method": None, "n_removed": 0, "chip": None}
+    assert full["doublets"]["batches"] == []
     assert "use_rep" not in adata.uns["neighbors"]["params"]
 
 
@@ -248,7 +252,7 @@ def test_doublet_report_counts_each_batch(monkeypatch):
         n_pcs=5,
         doublet_method="scrublet",
     )
-    doublets = out.uns["annotune_prep"]["doublets"]
+    doublets = prep_report(out)["doublets"]
     assert doublets["enabled"] is True
     assert doublets["method"] == "scrublet"
     assert doublets["chip"] == "10k"
@@ -259,7 +263,7 @@ def test_doublet_report_counts_each_batch(monkeypatch):
         {"batch": "b", "n_cells": 40, "n_removed": 40, "threshold": 0.4, "expected_rate": rate_40},
     ]
     assert out.n_obs == 40
-    text = _format_filter_report(out.uns["annotune_prep"])
+    text = _format_filter_report(prep_report(out))
     assert "Scrublet removed 40" in text
     assert "b: 40 cells, 40 removed, threshold 0.4" in text
     bare = prepare(_two_batches(), species="mouse", n_pcs=5, doublet_method="scrublet")
@@ -341,12 +345,12 @@ def test_solo_and_scvi_clustering_are_independent(monkeypatch, tmp_path):
         solo_expected_rates={"a": 0.1, "b": 0.2},
     )
     assert solo_out.uns["annotune_prep"]["doublets"]["method"] == "solo"
-    assert solo_out.uns["annotune_prep"]["n_cells_doublet"] == 12
-    assert [x["predicted_rate"] for x in solo_out.uns["annotune_prep"]["doublets"]["batches"]] == [
+    assert prep_report(solo_out)["n_cells_doublet"] == 12
+    assert [x["predicted_rate"] for x in prep_report(solo_out)["doublets"]["batches"]] == [
         0.05,
         0.05,
     ]
-    assert [x["removed_rate"] for x in solo_out.uns["annotune_prep"]["doublets"]["batches"]] == [
+    assert [x["removed_rate"] for x in prep_report(solo_out)["doublets"]["batches"]] == [
         0.1,
         0.2,
     ]
@@ -613,7 +617,8 @@ def test_show_prints_qc_rules_and_cell_counts(capsys, monkeypatch):
     for name in ("highest_expr_genes", "violin", "umap"):
         monkeypatch.setattr(sc.pl, name, lambda *args, **kwargs: None)
     out = prepare(_counts(), species="mouse", n_pcs=5, show=True)
-    prep = out.uns["annotune_prep"]
+    prep = prep_report(out)
+    assert "qc" not in out.uns["annotune_prep"]
     assert prep["n_cells_out"] == (
         prep["n_cells_after_denoise"] - prep["n_cells_qc"] - prep["n_cells_doublet"]
     )

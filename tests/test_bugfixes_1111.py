@@ -379,8 +379,12 @@ def test_write_h5ad_keeps_the_prepare_report(tmp_path: Path):
 
     write_h5ad(adata, tmp_path / "ok.h5ad")
     back = ad.read_h5ad(tmp_path / "ok.h5ad")
-    assert json.loads(back.uns["annotune_prep"])["qc"]["batches"][0]["batch"] == "all"
+    assert "annotune_prep" not in back.uns
+    report = json.loads((tmp_path / "ok_annotune_prep.json").read_text())
+    assert report["qc"]["batches"][0]["batch"] == "all"
+    assert report["qc"]["batches"][0]["rules"] == [{"n": 1}]
     assert isinstance(adata.uns["annotune_prep"], dict)
+    assert adata.uns["annotune_prep"]["qc"]["batches"][0]["batch"] == "all"
 
 
 def test_models_extra_includes_jinja2():

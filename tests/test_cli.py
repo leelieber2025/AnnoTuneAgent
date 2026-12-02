@@ -79,7 +79,11 @@ def test_cli_can_select_solo_and_scvi_independently(tmp_path: Path, monkeypatch)
     assert seen == [("solo", "sample", {"a": 0.1, "b": 0.2}, "10k"), ("scvi", "sample", 30, None)]
     saved = ad.read_h5ad(labeled)
     assert "X_scVI" in saved.obsm and "leiden" in saved.obs
-    assert json.loads(saved.uns["annotune_prep"])["doublets"]["method"] == "solo"
+    assert saved.uns["annotune_prep"]["doublets"]["method"] == "solo"
+    assert "qc" not in saved.uns["annotune_prep"]
+    sidecar = json.loads((tmp_path / "prepared_annotune_prep.json").read_text())
+    assert sidecar["doublets"]["method"] == "solo"
+    assert "qc" in sidecar
     assert out.is_file()
 
 

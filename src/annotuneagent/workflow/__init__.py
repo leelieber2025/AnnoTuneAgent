@@ -30,7 +30,7 @@ from ..marker_plot import (
 )
 from ..markers import parents_for as parents_for
 from ..markers import tissue_pages
-from ..prepare import _timed, doublet_summary
+from ..prepare import _timed, doublet_summary, prep_report
 from ..votes import gene_vote as gene_vote
 from ..votes import panel_vote as panel_vote
 from .models import (
@@ -481,7 +481,7 @@ def run(
         "marker_validation": marker_validation,
         "marker_status": marker_status,
         "cluster_key": cluster_key,
-        "doublets": doublet_summary(adata.uns.get("annotune_prep")),
+        "doublets": doublet_summary(prep_report(adata) or adata.uns.get("annotune_prep")),
         "tissue": tissue,
         "tissues": tissue_pages(species) if species else [],
         "marker_thresholds": {

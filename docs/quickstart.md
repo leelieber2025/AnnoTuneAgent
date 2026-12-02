@@ -150,9 +150,10 @@ one rate for all samples: [10x's standard and low-throughput v3.1 protocols](htt
 have different multiplet rates at the same recovered-cell count, and a 20k
 chip is about half the standard-chip rate.
 
-Per-sample `predicted_rate`, `removed_rate`, and `expected_rate` are recorded
-in `uns["annotune_prep"]["doublets"]["batches"]`. Surviving cells retain
-`solo_score`, `solo_prediction` and `is_doublet`.
+Per-sample `predicted_rate`, `removed_rate`, and `expected_rate` are kept in
+the prepare report, not on the AnnData object. In the same session,
+`prep_report(adata)["doublets"]["batches"]` returns them. Surviving cells
+retain `solo_score`, `solo_prediction` and `is_doublet`.
 
 ### Command line
 
@@ -171,9 +172,9 @@ annotuneagent --input counts.h5ad --output report.json --output-h5ad prepared.h5
   --solo-expected-rates rates.json --batch-correction scvi --types "T cell"
 ```
 
-When the CLI writes a prepared `.h5ad`, it stores `uns["annotune_prep"]` as a
-JSON string so AnnData can write the nested QC report. After reloading, use
-`json.loads(adata.uns["annotune_prep"])`.
+When the CLI writes a prepared `.h5ad`, `uns["annotune_prep"]` keeps the
+settings needed to read the matrix. QC thresholds, per-sample doublet rows,
+and cell and gene counts go to `<stem>_annotune_prep.json` in the same folder.
 
 ## Outputs
 
