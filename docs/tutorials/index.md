@@ -8,6 +8,7 @@ stays loaded between calls.
 | Page | Contents |
 |----------|----------|
 | {doc}`pbmc8k_annotation` | Public PBMC 8k: `prepare`, then the name model and the check rule |
+| {doc}`read_10x_local` | Cell Ranger output on disk: `read_10x`, `prepare` with one batch per sample, then annotation |
 | {doc}`gse266598_annotation` | GEO series GSE266598: series record, download, `prepare`, annotation |
 | {doc}`load_model` | Download the weights, then use a local server or connect to a remote one |
 | {doc}`report` | What each part of the `run` report is for, including the text to paste |
@@ -33,6 +34,15 @@ jupyter lab docs/tutorials/
 `prepare`, then the name model and the check rule.
 +++
 Public PBMC 8k counts
+:::
+
+:::{grid-item-card} Local 10x output
+:link: read_10x_local
+:link-type: doc
+
+One folder per sample, h5 or mtx, then `prepare` and `run`.
++++
+Two public PBMC 1k runs
 :::
 
 :::{grid-item-card} GEO series
@@ -69,6 +79,7 @@ No extra install
 :hidden:
 
 pbmc8k_annotation
+read_10x_local
 gse266598_annotation
 load_model
 report

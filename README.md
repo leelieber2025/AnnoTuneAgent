@@ -116,6 +116,8 @@ report = ata.run(adata, "leiden", species="human", subcluster=False)
 directory when there is no h5). Scrublet and SOLO run per sample on those
 filtered counts. `doublet_chip="10k"` (default) uses 0.8% multiplets per
 1,000 recovered cells, and `"20k"` uses 0.4%.
+[docs/tutorials/read_10x_local.ipynb](docs/tutorials/read_10x_local.ipynb)
+reads two local 10x samples, one h5 and one mtx, and annotates them.
 
 `geo_info("GSE341410")` lists the samples in a GEO series. `read_geo` then
 downloads the ones you name. `groups` sets `obs["group"]`. Characteristics

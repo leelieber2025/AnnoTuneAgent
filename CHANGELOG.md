@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Tutorial `read_10x_local`: reads two local 10x samples (one h5, one mtx)
+  with `read_10x`, runs `prepare` with one batch per sample, then annotates
+  with `run` and splits the labels by sample.
+
 ## [0.1.9] - 2026-12-01
 
 ### Changed

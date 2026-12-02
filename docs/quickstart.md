@@ -29,6 +29,8 @@ adata = ata.read_10x("outs", ["sample_a", "sample_b"])
 adata = ata.prepare(adata, species="mouse", batch_key="sample")
 ```
 
+{doc}`tutorials/read_10x_local` runs this on two public 10x samples.
+
 To start from a GEO series, `ata.geo_info` reads the series record and lists
 each sample title, accession, and characteristics. It does not download
 counts. Print that result, choose the samples, and pass the names you want
