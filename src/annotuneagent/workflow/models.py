@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -17,9 +19,12 @@ from .. import decide as _decide
 from ..decide import (
     SYSTEM_NAME,
     Decision,
+    action_logit_margin,
+    apply_abstain_threshold,
     check_proposal,
     cluster_payload,
     hit_names,
+    name_grammar,
     parse_decision,
     rank_measurements,
     trial_support,
@@ -50,6 +55,7 @@ class TaskEndpoint:
     base: str = ""
     tokenizer: str | None = None
     server: str | None = None
+    abstain_threshold: float | None = None
 
 
 @dataclass(frozen=True)
@@ -157,6 +163,14 @@ def _open_local(models: ModelChain) -> bool:
     return True
 
 
+def _model_workers() -> int:
+    raw = os.environ.get("ANNOTUNE_MODEL_WORKERS", "1").strip()
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return 1
+
+
 def _run_models(
     adata,
     cluster_key: str,
@@ -174,8 +188,6 @@ def _run_models(
     donor: str | None,
     model_clusters,
     min_margin: float,
-    ranker,
-    conformal_q,
 ) -> list[Hypothesis]:
     """Score model replies. A retest adds types for that cluster only."""
     chosen = None if model_clusters is None else {str(item) for item in model_clusters}
@@ -186,12 +198,11 @@ def _run_models(
     except ValueError:
         # No cluster can be tested. Each model call then fails on its own record.
         tables = {}
+    selected: list[tuple[int, str, dict[str, object]]] = []
     for index, record in enumerate(records):
         cluster = str(record["cluster"])
         if chosen is not None and cluster not in chosen:
             continue
-        logger.info("run  models  cluster %s ...", cluster)
-        model_started = time.perf_counter()
         payload = cluster_payload(
             adata,
             cluster_key,
@@ -206,10 +217,38 @@ def _run_models(
         )
         if "marker" in payload:
             raise RuntimeError("model payload must not contain a marker field")
+        selected.append((index, cluster, payload))
+
+    workers = min(_model_workers(), max(1, len(selected)))
+    invoked: dict[int, tuple[Decision | None, Exception | None]] = {}
+    if workers > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool_exec:
+            futures = {
+                index: pool_exec.submit(
+                    _invoke,
+                    models.name,
+                    payload,
+                    _wf().fetch_name,
+                    _parse_name,
+                    SYSTEM_NAME,
+                    "name",
+                )
+                for index, _cluster, payload in selected
+            }
+            for index, future in futures.items():
+                invoked[index] = future.result()
+
+    for index, cluster, payload in selected:
+        record = records[index]
+        logger.info("run  models  cluster %s ...", cluster)
+        model_started = time.perf_counter()
         rounds: list[dict[str, object]] = []
-        decision, name_error = _invoke(
-            models.name, payload, _wf().fetch_name, _parse_name, SYSTEM_NAME, "name"
-        )
+        if index in invoked:
+            decision, name_error = invoked[index]
+        else:
+            decision, name_error = _invoke(
+                models.name, payload, _wf().fetch_name, _parse_name, SYSTEM_NAME, "name"
+            )
         name: str | None = None
         if name_error is not None:
             record["model_error"] = str(name_error)
@@ -239,8 +278,6 @@ def _run_models(
                     cluster_key,
                     [*kept, *added],
                     min_margin,
-                    ranker,
-                    conformal_q,
                     clusters=[cluster],
                 )[0]
                 # The vote views were recorded on the record this one replaces.
@@ -286,7 +323,6 @@ def _run_models(
         settled = settle_cluster(
             marker=top,
             name=name,
-            ml=None,
             check=checked,
             added=[item.name for item in added],
             cells=int(cluster_mask(adata, cluster_key, cluster).sum()),
@@ -364,18 +400,31 @@ def _invoke(endpoint: TaskEndpoint, payload: dict, fetch, parse, system: str, ta
             return endpoint.ask(payload), None
         limit = _task_maxlen(endpoint, task)
         if endpoint.adapter or (endpoint.base and not endpoint.url):
-            from ..local_lora import complete
+            from ..local_lora import complete, last_call
 
-            text = complete(task, endpoint.system or system, payload, maxlen=limit)
-            return parse(text, payload), None
-        if endpoint.url:
-            return fetch(
-                endpoint.url,
+            grammar = name_grammar(hit_names(payload)) if isinstance(payload, dict) else None
+            text = complete(
+                task,
+                endpoint.system or system,
                 payload,
                 maxlen=limit,
-                tokenizer=endpoint.tokenizer,
-                system=endpoint.system or system,
-            ), None
+                grammar=grammar,
+                n_probs=5,
+            )
+            parsed = parse(text, payload)
+            if isinstance(parsed, Decision):
+                margin = action_logit_margin(last_call().get("completion_probabilities"))
+                parsed = apply_abstain_threshold(parsed, margin, endpoint.abstain_threshold)
+            return parsed, None
+        if endpoint.url:
+            extra: dict[str, Any] = {
+                "maxlen": limit,
+                "tokenizer": endpoint.tokenizer,
+                "system": endpoint.system or system,
+            }
+            if endpoint.abstain_threshold is not None:
+                extra["abstain_threshold"] = endpoint.abstain_threshold
+            return fetch(endpoint.url, payload, **extra), None
         raise ValueError("task needs a url, an adapter, or an ask function")
     except Exception as exc:
         if _is_runtime_failure(exc):

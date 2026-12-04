@@ -68,12 +68,21 @@ def cluster_reference(raw_labels: list[object], mapped_labels: list[object]) -> 
     return winner
 
 
+def _ancestors(label: str, parents: dict[str, str]) -> set[str]:
+    seen: set[str] = set()
+    cur = parents.get(label)
+    while cur is not None and cur not in seen:
+        seen.add(cur)
+        cur = parents.get(cur)
+    return seen
+
+
 def _coarse(predicted: str, reference: str, parents: dict[str, str]) -> bool:
     if predicted == reference:
         return True
-    if parents.get(predicted) == reference:
+    if reference in _ancestors(predicted, parents):
         return True
-    if parents.get(reference) == predicted:
+    if predicted in _ancestors(reference, parents):
         return True
     return False
 
@@ -112,6 +121,9 @@ def evaluate(
     by_cluster = {str(record["cluster"]): record for record in records}
     n_exact = 0
     n_coarse = 0
+    n_cells_total = 0
+    n_cells_exact = 0
+    n_cells_coarse = 0
     n_ambiguous = 0
     n_label = 0
     n_uncertain = 0
@@ -144,6 +156,8 @@ def evaluate(
         elif status == "mixed":
             n_mixed += 1
         mask = groups == cluster
+        n_cells = int(mask.sum())
+        n_cells_total += n_cells
         if raw_label_key is None:
             reference = majority_label(author[mask & known].astype(str).tolist())
         else:
@@ -160,9 +174,14 @@ def evaluate(
             coarse = _coarse(predicted, reference, parent_map)
             n_exact += int(exact)
             n_coarse += int(coarse)
+            if exact:
+                n_cells_exact += n_cells
+            if coarse:
+                n_cells_coarse += n_cells
         per_cluster.append(
             {
                 "cluster": cluster,
+                "n_cells": n_cells,
                 "status": status,
                 "predicted": predicted,
                 "reference": reference,
@@ -179,5 +198,10 @@ def evaluate(
         "n_ambiguous_reference": n_ambiguous,
         "n_exact": n_exact,
         "n_coarse": n_coarse,
+        "n_cells": n_cells_total,
+        "n_cells_exact": n_cells_exact,
+        "n_cells_coarse": n_cells_coarse,
+        "cell_weighted_exact": (n_cells_exact / n_cells_total) if n_cells_total else 0.0,
+        "cell_weighted_coarse": (n_cells_coarse / n_cells_total) if n_cells_total else 0.0,
         "clusters": per_cluster,
     }

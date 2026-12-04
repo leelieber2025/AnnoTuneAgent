@@ -8,7 +8,7 @@ from scipy import sparse
 
 from annotuneagent import Hypothesis, evaluate, hypotheses_from_names, local_models, run
 from annotuneagent import workflow as wf
-from annotuneagent.decide import Decision, MlResult, wilcoxon_order
+from annotuneagent.decide import Decision, wilcoxon_order
 from annotuneagent.local_lora import scales_for
 from annotuneagent.workflow import ModelChain, TaskEndpoint, settle_cluster
 
@@ -138,8 +138,6 @@ def test_retest_stays_on_the_cluster_that_asked_for_it():
             return Decision("retest", ("TypeExtra",))
         return Decision("escalate")
 
-    def ml(_payload):
-        return MlResult("escalate")
 
     shared = [
         Hypothesis("TypeA", positive=("A",)),
@@ -152,7 +150,7 @@ def test_retest_stays_on_the_cluster_that_asked_for_it():
         "leiden",
         hypotheses=shared[:3],
         catalog=shared,
-        models=_chain(name, ml),
+        models=_chain(name),
         subcluster=False,
     )
     assert len(seen) == 2
@@ -397,10 +395,6 @@ def test_undetected_nk_call_keeps_the_marker_and_its_genes():
         assert "NK cell" not in {item["name"] for item in payload["dictionary_hits"]}
         return Decision("retest", ("NK cell",))
 
-    def ml(payload):
-        if not _nk(payload):
-            return MlResult("escalate")
-        return MlResult("named", ("NK cell",))
 
     names = ["sensory neuron", "myelinating Schwann cell", "NK cell"]
     report = run(
@@ -409,7 +403,7 @@ def test_undetected_nk_call_keeps_the_marker_and_its_genes():
         species="mouse",
         tissue="drg",
         hypotheses=hypotheses_from_names(names, "mouse", "drg"),
-        models=_chain(name, ml),
+        models=_chain(name),
         subcluster=False,
     )
     # Unique program-specific sensory neuron is kept even when model abstains;
@@ -423,7 +417,6 @@ def test_v10_settlement_respects_model_escalate_and_partial_support():
     esc = settle_cluster(
         marker="B cell",
         name=None,
-        ml=None,
         added=[],
         cells=120,
         species="human",
@@ -437,7 +430,6 @@ def test_v10_settlement_respects_model_escalate_and_partial_support():
     partial = settle_cluster(
         marker="B cell",
         name="plasma cell",
-        ml=None,
         added=[],
         cells=120,
         species="human",
@@ -469,7 +461,6 @@ def test_v10_settlement_respects_model_escalate_and_partial_support():
     osteo = settle_cluster(
         marker="osteoblast",
         name=None,
-        ml=None,
         added=[],
         cells=144,
         species="mouse",
@@ -508,7 +499,6 @@ def test_v10_settlement_respects_model_escalate_and_partial_support():
     mod_neg = settle_cluster(
         marker="fibroblast",
         name="osteoblast",
-        ml=None,
         added=[],
         cells=120,
         species="mouse",
@@ -549,7 +539,6 @@ def test_v10_settlement_respects_model_escalate_and_partial_support():
     sev_neg = settle_cluster(
         marker="fibroblast",
         name="osteoblast",
-        ml=None,
         added=[],
         cells=120,
         species="mouse",
@@ -634,7 +623,7 @@ def test_model_escalate_keeps_an_accepted_split():
         adata,
         "leiden",
         hypotheses=_hypotheses(),
-        models=_chain(lambda _payload: Decision("escalate"), lambda _payload: MlResult("escalate")),
+        models=_chain(lambda _payload: Decision("escalate")),
         model_clusters=["1"],
         min_subcluster_cells=40,
     )
@@ -706,75 +695,6 @@ def test_label_without_a_passing_marker_is_written_and_flagged():
     assert report["queue"] == ["1"]
 
 
-def test_failed_marker_name_yields_to_models_that_agree():
-    from annotuneagent.workflow import _flag_labels_without_markers, _lineage_resources
-
-    dag, label_map, _known = _lineage_resources("mouse")
-    record = {
-        "cluster": "7",
-        "status": "label",
-        "cell_type": "memory CD4 T cell",
-        "written_label": "memory CD4 T cell",
-        "final_status": "named",
-        "final_reason": "evidence_conflict",
-        "hint": "conflict: name classical monocyte, ML monocyte",
-        "rounds": [
-            {"step": "name", "names": ["classical monocyte"]},
-            {"step": "ml", "names": ["monocyte"]},
-        ],
-    }
-    resolved = {"7": {"7": "memory CD4 T cell"}}
-    status = {"memory CD4 T cell": "no_marker_passed_expression_check"}
-    changed = _flag_labels_without_markers(
-        [record],
-        resolved,
-        status,
-        {},
-        species="mouse",
-        dag=dag,
-        label_map=label_map,
-    )
-    assert changed
-    assert record["written_label"] == "classical monocyte"
-    assert resolved["7"] == {"7": "classical monocyte"}
-    assert record["hint"] == "conflict: marker memory CD4 T cell"
-
-
-def test_failed_marker_call_does_not_replace_an_agreed_name():
-    from annotuneagent.workflow import _flag_labels_without_markers, _lineage_resources
-
-    dag, label_map, _known = _lineage_resources("mouse")
-    record = {
-        "cluster": "7",
-        "status": "label",
-        "cell_type": "memory CD4 T cell",
-        "written_label": "classical monocyte",
-        "final_status": "named",
-        "final_reason": "evidence_conflict",
-        "hint": "conflict: marker memory CD4 T cell",
-        "rounds": [
-            {"step": "name", "names": ["classical monocyte"]},
-            {"step": "ml", "names": ["monocyte"]},
-        ],
-    }
-    resolved = {"7": {"7": "classical monocyte"}}
-    status = {"classical monocyte": "no_marker_passed_expression_check"}
-    changed = _flag_labels_without_markers(
-        [record],
-        resolved,
-        status,
-        {},
-        species="mouse",
-        dag=dag,
-        label_map=label_map,
-        rejected={"classical monocyte", "memory CD4 T cell"},
-    )
-    assert changed is False
-    assert record["written_label"] == "classical monocyte"
-    assert record["final_reason"] == "no_marker_passed"
-    assert "no marker passed" in record["hint"]
-
-
 def test_ineligible_marker_score_does_not_win():
     from annotuneagent.workflow import _marker_score
 
@@ -785,9 +705,8 @@ def test_ineligible_marker_score_does_not_win():
     assert _marker_score("memory CD4 T cell", ranking) is None
     assert _marker_score("monocyte", ranking) == 1.2
     settled = settle_cluster(
-        marker="cDC2",
+        marker="monocyte",
         name="memory CD4 T cell",
-        ml=MlResult("named", ("monocyte",)),
         added=[],
         cells=139,
         species="mouse",
@@ -799,51 +718,13 @@ def test_ineligible_marker_score_does_not_win():
     blocked = settle_cluster(
         marker="memory CD4 T cell",
         name=None,
-        ml=MlResult("failed"),
         added=[],
         cells=100,
+        failed=True,
         ranking=[{"name": "memory CD4 T cell", "score": 4.0, "eligible": False}],
         marker_labeled=False,
     )
     assert blocked["written_label"] is None
-
-
-def test_agreed_fibroblast_is_not_replaced_by_smooth_muscle():
-    from annotuneagent.workflow import _flag_labels_without_markers, _lineage_resources
-
-    dag, label_map, _known = _lineage_resources("mouse")
-    record = {
-        "cluster": "8",
-        "status": "label",
-        "cell_type": "smooth muscle cell",
-        "written_label": "fibroblast",
-        "final_status": "named",
-        "final_reason": "evidence_agreement",
-        "hint": None,
-        "rounds": [
-            {"step": "name", "names": ["fibroblast"]},
-            {"step": "ml", "names": ["fibroblast"]},
-        ],
-    }
-    resolved = {"8": {"8": "fibroblast"}}
-    status = {
-        "fibroblast": "no_marker_passed_expression_check",
-        "smooth muscle cell": "selected",
-    }
-    changed = _flag_labels_without_markers(
-        [record],
-        resolved,
-        status,
-        {},
-        species="mouse",
-        dag=dag,
-        label_map=label_map,
-    )
-    assert changed is False
-    assert record["written_label"] == "fibroblast"
-    assert resolved["8"] == {"8": "fibroblast"}
-    assert record["final_reason"] == "no_marker_passed"
-    assert record["hint"] == "no marker passed"
 
 
 def test_agreed_name_yields_when_its_program_is_off():
@@ -912,7 +793,7 @@ def test_checked_marker_still_replaces_a_failed_name():
     assert record["hint"] is None
 
 
-def _chain(name, _ml=None):
+def _chain(name):
     return ModelChain(
         name=TaskEndpoint(ask=name),
     )
@@ -928,10 +809,6 @@ def test_model_retest_uses_training_payload_and_writes_the_name():
         assert "dictionary_hits" in payload
         return Decision("retest", ("CD4 T",))
 
-    def ml(payload):
-        assert "candidates" in payload
-        assert "marker" not in payload
-        return MlResult("escalate")
 
     shared = [
         Hypothesis("CD8 T", positive=("CD3E", "CD8A"), negative=("CD4",)),
@@ -942,7 +819,7 @@ def test_model_retest_uses_training_payload_and_writes_the_name():
         "leiden",
         hypotheses=[shared[0]],
         catalog=shared,
-        models=_chain(name, ml),
+        models=_chain(name),
         model_clusters=["0"],
         subcluster=False,
     )
@@ -962,9 +839,6 @@ def test_name_and_ml_both_run_with_their_own_payloads():
         calls.append(("name", "marker" in payload, "dictionary_hits" in payload))
         return Decision("retest", ("CD8 T",))
 
-    def ml(payload):
-        calls.append(("ml", "marker" in payload, "candidates" in payload))
-        return MlResult("named", ("CD8 T",))
 
     shared = [
         Hypothesis("CD8 T", positive=("CD3E", "CD8A"), negative=("CD4",)),
@@ -975,7 +849,7 @@ def test_name_and_ml_both_run_with_their_own_payloads():
         "leiden",
         hypotheses=[shared[0]],
         catalog=shared,
-        models=_chain(name, ml),
+        models=_chain(name),
         model_clusters=["0"],
         subcluster=False,
     )
@@ -991,15 +865,13 @@ def test_unmapped_name_with_a_failed_marker_score_is_not_written():
     def name(_payload):
         return Decision("retest", ("CD8 T",))
 
-    def ml(_payload):
-        return MlResult("escalate")
 
     report = run(
         adata,
         "leiden",
         hypotheses=[_hypotheses()[1]],
         catalog=_hypotheses(),
-        models=_chain(name, ml),
+        models=_chain(name),
         model_clusters=["0"],
         subcluster=False,
     )
@@ -1021,15 +893,13 @@ def test_agreed_models_keep_a_name_when_no_panel_is_on():
     def name(_payload):
         return Decision("retest", ("B cell",))
 
-    def ml(_payload):
-        return MlResult("named", ("B cell",))
 
     report = run(
         adata,
         "leiden",
         hypotheses=[_hypotheses()[1]],
         catalog=_hypotheses(),
-        models=_chain(name, ml),
+        models=_chain(name),
         model_clusters=["0"],
         subcluster=False,
     )
@@ -1045,15 +915,13 @@ def test_name_ml_disagreement_writes_the_model_name_with_a_hint():
     def name(_payload):
         return Decision("retest", ("CD4 T",))
 
-    def ml(_payload):
-        return MlResult("named", ("CD8 T",))
 
     report = run(
         adata,
         "leiden",
         hypotheses=[_hypotheses()[1]],
         catalog=_hypotheses(),
-        models=_chain(name, ml),
+        models=_chain(name),
         model_clusters=["0"],
         subcluster=False,
     )
@@ -1072,7 +940,6 @@ def test_agreed_name_is_written_without_a_hint():
     settled = settle_cluster(
         marker="B cell",
         name="B cell",
-        ml=MlResult("named", ("B cell",)),
         added=[],
         cells=100,
         ranking=[
@@ -1095,7 +962,6 @@ def test_one_gene_agreement_stays_written():
     settled = settle_cluster(
         marker="TA",
         name="TA",
-        ml=MlResult("escalate"),
         added=[],
         cells=40,
         ranking=[
@@ -1117,7 +983,6 @@ def test_agreement_without_specific_markers_stays_written_for_review():
     detected = settle_cluster(
         marker="B cell",
         name="B cell",
-        ml=MlResult("named", ("B cell",)),
         added=[],
         cells=100,
         ranking=[
@@ -1137,7 +1002,6 @@ def test_agreement_without_specific_markers_stays_written_for_review():
     gap = settle_cluster(
         marker="innate lymphoid cell",
         name="innate lymphoid cell",
-        ml=MlResult("named", ("innate lymphoid cell",)),
         added=[],
         cells=149,
         ranking=[
@@ -1157,28 +1021,11 @@ def test_agreement_without_specific_markers_stays_written_for_review():
     assert gap["hint"] == "unexplained: KRT8, KRT18"
 
 
-def test_model_agreement_keeps_the_finer_name_when_no_panel_is_on():
-    settled = settle_cluster(
-        marker="endothelial cell",
-        name="endothelial cell",
-        ml=MlResult("named", ("arterial endothelial cell",)),
-        added=[],
-        cells=200,
-        species="human",
-        ranking=[_absent("endothelial cell", 0.4), _absent("arterial endothelial cell", 0.2)],
-        unexplained=["GJA5", "HEY1"],
-    )
-    assert settled["written_label"] == "arterial endothelial cell"
-    assert settled["final_reason"] == "model_agreement"
-    assert "GJA5" in settled["hint"]
-
-
 def test_broad_smooth_muscle_yields_to_a_specific_marker():
     basal = "basal-myoepithelial cell of mammary gland"
     settled = settle_cluster(
         marker=basal,
         name="smooth muscle cell",
-        ml=None,
         added=[],
         cells=7435,
         species="mouse",
@@ -1209,7 +1056,6 @@ def test_broad_fibroblast_yields_to_theca_and_not_to_smooth_muscle():
     theca = settle_cluster(
         marker="theca cell",
         name="fibroblast",
-        ml=None,
         added=[],
         cells=3390,
         species="human",
@@ -1230,7 +1076,6 @@ def test_broad_fibroblast_yields_to_theca_and_not_to_smooth_muscle():
     muscle = settle_cluster(
         marker="smooth muscle cell",
         name="fibroblast",
-        ml=None,
         added=[],
         cells=115,
         species="mouse",
@@ -1260,7 +1105,6 @@ def test_skeletal_myoblast_replaces_a_broad_smooth_muscle_title():
     settled = settle_cluster(
         marker="skeletal muscle myoblast",
         name="skeletal muscle myoblast",
-        ml=None,
         added=[],
         cells=2060,
         species="mouse",
@@ -1290,7 +1134,6 @@ def test_check_agreement_keeps_plasma_cell():
     settled = settle_cluster(
         marker="plasmablast",
         name="plasma cell",
-        ml=None,
         added=[],
         cells=110,
         species="human",
@@ -1322,7 +1165,6 @@ def test_check_agreement_keeps_a_name_the_dictionary_does_not_detect():
     settled = settle_cluster(
         marker=None,
         name="basal cell of prostate epithelium",
-        ml=None,
         added=[],
         cells=3740,
         species="human",
@@ -1340,7 +1182,6 @@ def test_a_name_check_did_not_accept_is_still_outside_the_dictionary():
     settled = settle_cluster(
         marker=None,
         name="mesothelial cell",
-        ml=None,
         added=[],
         cells=469,
         species="human",
@@ -1356,7 +1197,6 @@ def test_name_and_marker_agreement_survives_a_dictionary_gap():
     settled = settle_cluster(
         marker="basal cell of prostate epithelium",
         name="basal cell of prostate epithelium",
-        ml=None,
         added=[],
         cells=4841,
         species="human",
@@ -1373,7 +1213,6 @@ def test_broad_parent_yields_to_a_specific_descendant():
     settled = settle_cluster(
         marker="alveolar fibroblast",
         name="fibroblast",
-        ml=None,
         added=[],
         cells=1493,
         species="mouse",
@@ -1403,7 +1242,6 @@ def test_check_agreement_yields_when_its_program_is_off():
     settled = settle_cluster(
         marker="non-classical monocyte",
         name="alveolar macrophage",
-        ml=None,
         added=[],
         cells=1025,
         species="mouse",
@@ -1423,22 +1261,6 @@ def test_check_agreement_yields_when_its_program_is_off():
     assert settled["written_label"] == "non-classical monocyte"
 
 
-def test_disagreeing_models_still_drop_a_name_outside_the_dictionary():
-    settled = settle_cluster(
-        marker="B cell",
-        name="B cell",
-        ml=MlResult("named", ("T cell",)),
-        added=[],
-        cells=100,
-        species="human",
-        ranking=[_absent("B cell", 0.4), _absent("T cell", 0.2)],
-        unexplained=["MS4A1"],
-    )
-    assert settled["written_label"] is None
-    assert settled["final_reason"] == "out_of_dictionary"
-    assert settled["hint"] == "unexplained: MS4A1"
-
-
 def _absent(name: str, score: float) -> dict:
     return {
         "name": name,
@@ -1453,7 +1275,6 @@ def test_endothelial_is_written_when_pericyte_genes_are_absent():
     settled = settle_cluster(
         marker="pericyte",
         name="endothelial cell",
-        ml=MlResult("named", ("pericyte",)),
         added=[],
         cells=342,
         ranking=[_absent("pericyte", 0.9), _absent("endothelial cell", 0.2)],
@@ -1466,7 +1287,6 @@ def test_endothelial_is_written_when_pericyte_genes_are_absent():
     blocked = settle_cluster(
         marker="pericyte",
         name="endothelial cell",
-        ml=MlResult("named", ("pericyte",)),
         added=[],
         cells=342,
         ranking=[_absent("pericyte", 0.9), _absent("endothelial cell", 0.2)],
@@ -1477,7 +1297,6 @@ def test_endothelial_is_written_when_pericyte_genes_are_absent():
     plain = settle_cluster(
         marker="pericyte",
         name="endothelial cell",
-        ml=MlResult("named", ("pericyte",)),
         added=[],
         cells=342,
         ranking=[_absent("pericyte", 0.9), _absent("endothelial cell", 0.2)],
@@ -1511,7 +1330,6 @@ def test_a_uniform_split_is_collapsed(monkeypatch):
         ),
         models=_chain(
             lambda _payload: Decision("retest", (cd4,)),
-            lambda _payload: MlResult("named", (cd4,)),
         ),
         model_clusters=["0"],
         min_subcluster_cells=80,
@@ -1564,7 +1382,6 @@ def test_a_named_cluster_is_split_when_name_and_ml_differ(monkeypatch):
         hypotheses=hypotheses_from_names([cd4, cd8, "B cell"], "human"),
         models=_chain(
             lambda _payload: Decision("retest", (cd8,)),
-            lambda _payload: MlResult("named", (cd4,)),
         ),
         model_clusters=["0"],
         min_subcluster_cells=80,
@@ -1585,7 +1402,7 @@ def test_endothelial_pericyte_split_leaves_double_positive_cells_unlabeled(monke
         return True
 
     def fake_annotate(
-        adata, cluster_key, hypotheses, min_margin, ranker, conformal_q, clusters=None
+        adata, cluster_key, hypotheses, min_margin, clusters=None
     ):
         if cluster_key == wf._SPLIT_SCORE_KEY:
             names = {"split:0": "endothelial cell", "split:1": "pericyte"}
@@ -1621,7 +1438,6 @@ def test_endothelial_pericyte_split_leaves_double_positive_cells_unlabeled(monke
         hypotheses=hypotheses_from_names(["endothelial cell", "pericyte", "B cell"], "mouse"),
         models=_chain(
             lambda _payload: Decision("retest", ("endothelial cell",)),
-            lambda _payload: MlResult("named", ("pericyte",)),
         ),
         model_clusters=["0"],
         min_subcluster_cells=40,
@@ -1690,7 +1506,7 @@ def test_mural_child_stays_unlabeled_when_both_programs_are_specific(monkeypatch
     part = adata[:80].copy()
     part.obs[wf.SUBCLUSTER_KEY] = np.array(["0"] * 40 + ["1"] * 40)
     sibling = {
-        row["cluster"]: row for row in wf._annotate(part, wf.SUBCLUSTER_KEY, hyps, 0.15, None, None)
+        row["cluster"]: row for row in wf._annotate(part, wf.SUBCLUSTER_KEY, hyps, 0.15)
     }
     assert _program(sibling["0"], "pericyte") is False
     assert _program(sibling["0"], "smooth muscle cell") is True
@@ -1701,7 +1517,6 @@ def test_mural_child_stays_unlabeled_when_both_programs_are_specific(monkeypatch
         hypotheses=hyps,
         models=_chain(
             lambda _payload: Decision("retest", ("endothelial cell",)),
-            lambda _payload: MlResult("named", ("pericyte",)),
         ),
         model_clusters=["0"],
         min_subcluster_cells=40,
@@ -1781,7 +1596,6 @@ def test_finer_lineage_name_is_written_when_its_marker_score_passes():
     settled = settle_cluster(
         marker="CD14-positive monocyte",
         name="monocyte",
-        ml=MlResult("named", ("monocyte",)),
         added=[],
         cells=100,
         species="human",
@@ -1802,7 +1616,6 @@ def test_coarser_name_is_kept_when_the_finer_marker_score_fails():
     settled = settle_cluster(
         marker="monocyte",
         name="CD14-positive monocyte",
-        ml=MlResult("named", ("monocyte",)),
         added=[],
         cells=100,
         species="human",
@@ -1821,8 +1634,7 @@ def test_sibling_call_is_a_conflict():
     ]
     settled = settle_cluster(
         marker="NK cell",
-        name="NK cell",
-        ml=MlResult("named", ("gamma-delta T cell",)),
+        name="gamma-delta T cell",
         added=[],
         cells=100,
         species="human",
@@ -1831,7 +1643,7 @@ def test_sibling_call_is_a_conflict():
         marker_labeled=True,
     )
     assert settled["written_label"] == "NK cell"
-    assert settled["hint"] == "weak agreement on NK cell"
+    assert settled["hint"] == "conflict: name gamma-delta T cell"
 
 
 def test_classical_and_cd14_monocytes_do_not_share_a_lineage():
@@ -1842,7 +1654,6 @@ def test_classical_and_cd14_monocytes_do_not_share_a_lineage():
     settled = settle_cluster(
         marker="classical monocyte",
         name="CD14-positive monocyte",
-        ml=MlResult("named", ("CD14-positive monocyte",)),
         added=[],
         cells=80,
         species="human",
@@ -1850,20 +1661,18 @@ def test_classical_and_cd14_monocytes_do_not_share_a_lineage():
         margin=0.2,
         marker_labeled=True,
     )
-    assert settled["written_label"] == "CD14-positive monocyte"
-    assert settled["hint"] == "conflict: marker classical monocyte"
+    assert settled["written_label"] == "classical monocyte"
+    assert settled["hint"] == "conflict: name CD14-positive monocyte"
 
 
-def test_three_lineages_write_the_higher_marker_score_with_a_hint():
+def test_two_lineages_write_the_higher_marker_score_with_a_hint():
     ranking = [
         {"name": "monocyte", "score": 0.8},
         {"name": "NK cell", "score": 0.2},
-        {"name": "B cell", "score": 0.1},
     ]
     settled = settle_cluster(
         marker="monocyte",
         name="NK cell",
-        ml=MlResult("named", ("B cell",)),
         added=[],
         cells=50,
         species="human",
@@ -1873,28 +1682,6 @@ def test_three_lineages_write_the_higher_marker_score_with_a_hint():
     )
     assert settled["written_label"] == "monocyte"
     assert settled["hint"] == "conflict: name NK cell"
-
-
-def test_close_margin_writes_the_descendant_both_models_name():
-    ranking = [
-        {"name": "monocyte", "score": 0.659},
-        {"name": "cDC2", "score": 0.517},
-        {"name": "CD14-positive monocyte", "score": 0.419},
-    ]
-    settled = settle_cluster(
-        marker="monocyte",
-        name="CD14-positive monocyte",
-        ml=MlResult("named", ("CD14-positive monocyte",)),
-        added=[],
-        cells=1271,
-        species="human",
-        ranking=ranking,
-        margin=0.142,
-        marker_labeled=False,
-    )
-    assert settled["written_label"] == "CD14-positive monocyte"
-    assert settled["hint"] == "close marker scores"
-    assert settled["final_reason"] == "evidence_conflict"
 
 
 def test_platelet_aggregate_is_named_as_the_monocyte():
@@ -1907,7 +1694,6 @@ def test_platelet_aggregate_is_named_as_the_monocyte():
     settled = settle_cluster(
         marker="platelet",
         name="platelet",
-        ml=MlResult("named", ("megakaryocyte",)),
         added=[],
         cells=123,
         species="human",
@@ -1928,7 +1714,6 @@ def test_platelet_without_a_monocyte_program_keeps_its_name():
     settled = settle_cluster(
         marker="platelet",
         name="platelet",
-        ml=MlResult("named", ("megakaryocyte",)),
         added=[],
         cells=175,
         species="human",
@@ -1949,7 +1734,6 @@ def test_small_cluster_with_two_programs_keeps_a_unanimous_name():
     mixed = settle_cluster(
         marker="NK cell",
         name="NK cell",
-        ml=MlResult("named", ("NK cell",)),
         added=[],
         cells=22,
         species="human",
@@ -1964,7 +1748,6 @@ def test_small_cluster_with_two_programs_keeps_a_unanimous_name():
     disagreed = settle_cluster(
         marker="NK cell",
         name="monocyte",
-        ml=MlResult("named", ("NK cell",)),
         added=[],
         cells=22,
         species="human",
@@ -1978,7 +1761,6 @@ def test_small_cluster_with_two_programs_keeps_a_unanimous_name():
     kept = settle_cluster(
         marker="NK cell",
         name="NK cell",
-        ml=MlResult("named", ("NK cell",)),
         added=[],
         cells=654,
         species="human",
@@ -2056,7 +1838,6 @@ def test_close_marker_scores_add_a_hint():
     settled = settle_cluster(
         marker="monocyte",
         name="monocyte",
-        ml=MlResult("named", ("monocyte",)),
         added=[],
         cells=100,
         species="human",
@@ -2073,7 +1854,6 @@ def test_ontology_name_is_kept_when_the_model_name_is_outside_the_map():
     settled = settle_cluster(
         marker="B cell",
         name="author B",
-        ml=MlResult("named", ("author B",)),
         added=[],
         cells=100,
         ontology_names={"B cell"},
@@ -2087,7 +1867,6 @@ def test_failed_call_keeps_a_marker_name_with_a_hint():
     settled = settle_cluster(
         marker="pancreatic beta cell",
         name=None,
-        ml=MlResult("failed"),
         added=[],
         cells=100,
         failed=True,
@@ -2100,8 +1879,8 @@ def test_failed_call_keeps_a_marker_name_with_a_hint():
 
 
 def test_final_status_for_small_empty_and_failed_clusters():
-    common = {"marker": None, "name": None, "added": []}
-    small = settle_cluster(**common, ml=MlResult("named", ("CD4 T",)), cells=10)
+    common = {"marker": None, "added": []}
+    small = settle_cluster(**common, name="CD4 T", cells=10)
     assert (
         small["final_status"],
         small["final_reason"],
@@ -2113,15 +1892,15 @@ def test_final_status_for_small_empty_and_failed_clusters():
         "CD4 T",
         "fewer than 20 cells",
     )
-    bare = settle_cluster(**common, ml=MlResult("escalate"), cells=10)
+    bare = settle_cluster(**common, name=None, cells=10)
     assert (bare["final_status"], bare["final_reason"], bare["written_label"]) == (
         "review",
         "small_cluster",
         None,
     )
-    empty = settle_cluster(**common, ml=MlResult("escalate"), cells=40)
+    empty = settle_cluster(**common, name=None, cells=40)
     assert (empty["final_status"], empty["final_reason"]) == ("escalate", "no_supported_name")
-    failed = settle_cluster(**common, ml=MlResult("failed"), cells=40)
+    failed = settle_cluster(**common, name=None, failed=True, cells=40)
     assert (failed["final_status"], failed["final_reason"]) == ("review", "model_failure")
 
 
@@ -2191,8 +1970,7 @@ def test_alveolar_fibroblast_is_kept_when_its_panel_is_on():
     ]
     settled = settle_cluster(
         marker="fibroblast",
-        name="fibroblast",
-        ml=MlResult("named", ("alveolar fibroblast",)),
+        name="alveolar fibroblast",
         added=[],
         cells=1493,
         species="mouse",
@@ -2203,8 +1981,7 @@ def test_alveolar_fibroblast_is_kept_when_its_panel_is_on():
     assert settled["written_label"] == "alveolar fibroblast"
     silent = settle_cluster(
         marker="fibroblast",
-        name="fibroblast",
-        ml=MlResult("named", ("alveolar fibroblast",)),
+        name="alveolar fibroblast",
         added=[],
         cells=1493,
         species="mouse",
@@ -2226,7 +2003,6 @@ def test_a_named_macrophage_subtype_is_kept_when_its_panel_is_on():
     settled = settle_cluster(
         marker="macrophage",
         name="Kupffer cell",
-        ml=MlResult("named", ("Kupffer cell",)),
         added=[],
         cells=2110,
         species="human",
@@ -2238,7 +2014,6 @@ def test_a_named_macrophage_subtype_is_kept_when_its_panel_is_on():
     silent = settle_cluster(
         marker="macrophage",
         name="Kupffer cell",
-        ml=MlResult("named", ("Kupffer cell",)),
         added=[],
         cells=2110,
         species="human",
@@ -2255,8 +2030,7 @@ def test_a_named_macrophage_subtype_is_kept_when_its_panel_is_on():
 def test_t_cell_subtype_is_not_upgraded_like_alveolar_fibroblast():
     settled = settle_cluster(
         marker="T cell",
-        name="T cell",
-        ml=MlResult("named", ("CD8-positive, alpha-beta T cell",)),
+        name="CD8-positive, alpha-beta T cell",
         added=[],
         cells=190,
         species="human",
@@ -2273,8 +2047,7 @@ def test_t_cell_subtype_is_not_upgraded_like_alveolar_fibroblast():
 def test_both_cd4_and_cd8_write_t_cell():
     settled = settle_cluster(
         marker="CD4-positive, alpha-beta T cell",
-        name="T cell",
-        ml=MlResult("named", ("CD8-positive, alpha-beta T cell",)),
+        name="CD8-positive, alpha-beta T cell",
         added=[],
         cells=548,
         species="human",
@@ -2290,7 +2063,6 @@ def test_both_cd4_and_cd8_write_t_cell():
     close = settle_cluster(
         marker="naive CD4 T cell",
         name="naive T cell",
-        ml=MlResult("named", ("T cell",)),
         added=[],
         cells=603,
         species="human",
@@ -2305,7 +2077,6 @@ def test_both_cd4_and_cd8_write_t_cell():
     clear = settle_cluster(
         marker="CD8-positive, alpha-beta T cell",
         name="CD8-positive, alpha-beta T cell",
-        ml=MlResult("named", ("CD8-positive, alpha-beta T cell",)),
         added=[],
         cells=400,
         species="human",
@@ -2329,7 +2100,6 @@ def test_mait_markers_block_effector_memory_cd8():
     settled = settle_cluster(
         marker=None,
         name="effector memory CD8 T cell",
-        ml=MlResult("named", ("T cell",)),
         added=[],
         cells=437,
         species="human",
@@ -2354,7 +2124,6 @@ def test_mait_markers_block_effector_memory_cd8():
     blocked = settle_cluster(
         marker=None,
         name="effector memory CD8 T cell",
-        ml=MlResult("named", ("T cell",)),
         added=[],
         cells=437,
         species="human",
@@ -2382,7 +2151,6 @@ def test_nk_and_t_enriched_together_get_no_single_title():
     settled = settle_cluster(
         marker="T cell",
         name="T cell",
-        ml=MlResult("named", ("CD8-positive, alpha-beta T cell",)),
         added=[],
         cells=1195,
         species="human",
@@ -2395,7 +2163,6 @@ def test_nk_and_t_enriched_together_get_no_single_title():
     blood = settle_cluster(
         marker="NK cell",
         name="effector memory CD8 T cell",
-        ml=MlResult("named", ("NK cell",)),
         added=[],
         cells=1299,
         species="human",
@@ -2419,7 +2186,6 @@ def test_specific_mature_nkt_is_not_a_cytotoxic_mixture():
     settled = settle_cluster(
         marker="mature NK T cell",
         name="mature NK T cell",
-        ml=MlResult("named", ("mature NK T cell",)),
         added=[],
         cells=60,
         species="human",
@@ -2593,16 +2359,13 @@ def test_name_and_ml_are_called():
         calls.append("name")
         return Decision("retest", ("CD4 T",))
 
-    def ml(_payload):
-        calls.append("ml")
-        return MlResult("escalate")
 
     report = run(
         adata,
         "leiden",
         hypotheses=[_hypotheses()[1]],
         catalog=_hypotheses(),
-        models=_chain(name, ml),
+        models=_chain(name),
         model_clusters=["0"],
         subcluster=False,
     )
@@ -2629,11 +2392,6 @@ def test_user_hypothesis_replaces_same_name():
 def test_one_request_enables_only_its_adapter():
     assert scales_for("name") == [
         {"id": 0, "scale": 1.0},
-        {"id": 1, "scale": 0.0},
-    ]
-    assert scales_for("ml") == [
-        {"id": 0, "scale": 0.0},
-        {"id": 1, "scale": 1.0},
     ]
 
 
@@ -2818,7 +2576,6 @@ def test_retest_keeps_the_votes_recorded_before_the_models_ran():
         catalog=shared,
         models=_chain(
             lambda _payload: Decision("retest", ("CD4 T",)),
-            lambda _payload: MlResult("escalate"),
         ),
         model_clusters=["0"],
         subcluster=False,
@@ -2947,11 +2704,11 @@ def test_neighbor_title_keeps_a_finer_name_on_the_same_lineage():
         "cluster": "5",
         "written_label": "fibroblast",
         "final_status": "named",
-        "final_reason": "evidence_agreement",
+        "final_reason": "check_rule",
         "hint": None,
         "rounds": [
             {"step": "name", "names": ["fibroblast"]},
-            {"step": "ml", "names": ["fibroblast"]},
+            {"step": "check", "action": "agree", "names": ["fibroblast"]},
         ],
     }
     resolved = {"4": {"4": "tenocyte"}, "5": {"5": "fibroblast"}}
@@ -2988,22 +2745,22 @@ def test_neighbor_title_replaces_an_off_lineage_call_and_withdraws_a_split():
         "cluster": "5",
         "written_label": "fibroblast",
         "final_status": "named",
-        "final_reason": "evidence_agreement",
+        "final_reason": "check_rule",
         "hint": None,
         "rounds": [
             {"step": "name", "names": ["fibroblast"]},
-            {"step": "ml", "names": ["fibroblast"]},
+            {"step": "check", "action": "agree", "names": ["fibroblast"]},
         ],
     }
     isolated = {
         "cluster": "7",
         "written_label": "B cell",
         "final_status": "named",
-        "final_reason": "evidence_agreement",
+        "final_reason": "check_rule",
         "hint": None,
         "rounds": [
             {"step": "name", "names": ["B cell"]},
-            {"step": "ml", "names": ["B cell"]},
+            {"step": "check", "action": "agree", "names": ["B cell"]},
         ],
     }
     resolved = {
@@ -3152,8 +2909,6 @@ def test_split_skips_a_cluster_whose_cells_were_removed():
         {},
         {},
         min_margin=0.15,
-        ranker=None,
-        conformal_q=None,
         min_subcluster_cells=40,
         species="mouse",
         dag=dag,

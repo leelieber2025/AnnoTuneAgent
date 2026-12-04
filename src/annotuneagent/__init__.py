@@ -53,7 +53,6 @@ from .geo import GeoSample, GeoSeries, geo_info, read_geo
 from .hypotheses import Hypothesis
 from .local_lora import attach, local_server
 from .markers import hypotheses_from_names, marker_names, suggest_tissues, tissue_pages
-from .mltools import conformal_quantile, fit_ranker
 from .prepare import prepare
 from .read import read_10x
 from .workflow import ModelChain, TaskEndpoint, dictionary_hypotheses, local_models, run
@@ -65,10 +64,8 @@ __all__ = [
     "__version__",
     "annotate",
     "attach",
-    "conformal_quantile",
     "dictionary_hypotheses",
     "evaluate",
-    "fit_ranker",
     "geo_info",
     "hypotheses_from_names",
     "ModelChain",

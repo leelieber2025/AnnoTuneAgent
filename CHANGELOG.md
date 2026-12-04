@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Dynamic GBNF `name_grammar` and `action_logit_margin` / `abstain_threshold` calibration support in `decide.py`, `local_lora.py`, and `workflow/models.py`.
+- Targeted-panel scoring mode (`100 <= adata.n_vars < 5000`) in `arbitrate.py` and `annotate.py` so unmeasured markers in spatial panels do not halve positive scores.
+- Lightweight HGNC/MGI gene symbol alias fallback (`GENE_ALIASES` / `resolve_gene_aliases`) in `evidence.py` and `annotate.py`.
+- Cell-weighted accuracy (`cell_weighted_exact`, `cell_weighted_coarse`) and multi-hop ancestor matching in `evaluate.py`.
+- Automatic organ marker sniffing (`suggest_tissues`) when `tissue` is omitted in `workflow.run`.
+- Optional concurrent HTTP model inference via `ANNOTUNE_MODEL_WORKERS` in `workflow/models.py`.
+- Training/runtime schema contract tests (`tests/test_schema_contract.py`) and Phase 3 engineering tests (`tests/test_phase3_engineering.py`).
+
+### Changed
+
+- Scale `evidence.py` and `marker_plot.py` linear `logfc` pseudocount proportionally to `annotune_norm_target` so `norm="shifted"` matches `norm="log1p"` CP10K scale.
+- Remove deprecated `ml` endpoint branches and unreachable `mltools.py`.
+
 ## [0.2.0] - 2026-12-04
 
 ### Added

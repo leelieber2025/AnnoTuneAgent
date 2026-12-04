@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import random
 import urllib.request
 import weakref
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
@@ -154,15 +156,6 @@ def parse_decision(text: str, allowed: set[str] | None = None) -> Decision:
         names = ()
         markers = []
     return Decision(action, names, tuple(markers))
-
-
-@dataclass(frozen=True)
-class MlResult:
-    """Check-rule result. ``named`` kept or replaced a candidate. ``escalate`` abstains. ``failed`` is not a prediction."""
-
-    status: str
-    names: tuple[str, ...] = ()
-    error: str | None = None
 
 
 def propose_hypotheses(
@@ -695,6 +688,72 @@ def hit_names(payload: dict[str, Any]) -> set[str]:
     return {str(item["name"]) for item in payload.get("dictionary_hits") or []}
 
 
+def name_grammar(names: Collection[str]) -> str:
+    """GBNF grammar restricting name-model replies to escalate or a name from ``dictionary_hits``."""
+    choices = sorted({str(name) for name in names if name})
+    ws = 'ws ::= " "?\n'
+    esc = '"{" ws "\\"action\\":" ws "\\"escalate\\"," ws "\\"names\\":" ws "[]" ws "}"'
+    if not choices:
+        return f"root ::= {esc}\n{ws}"
+    alts = " | ".join(json.dumps(json.dumps(name, ensure_ascii=False)) for name in choices)
+    ret = '"{" ws "\\"action\\":" ws "\\"retest\\"," ws "\\"names\\":" ws "[" name "]" ws "}"'
+    return f"root ::= {esc} | {ret}\nname ::= {alts}\n{ws}"
+
+
+def _logsumexp(values: list[float]) -> float:
+    peak = max(values)
+    return peak + math.log(sum(math.exp(v - peak) for v in values))
+
+
+def action_logit_margin(completion_probabilities: list[dict[str, Any]] | None) -> float | None:
+    """Compute ``log P(retest) - log P(escalate)`` at the action-value token position."""
+    if not completion_probabilities:
+        return None
+    prefix = ""
+    for step in completion_probabilities:
+        tok = str(step.get("token") or step.get("content") or "")
+        compact = prefix.replace(" ", "")
+        if compact.endswith('{"action":"') or compact.endswith('"action":"'):
+            top = step.get("top_logprobs") or step.get("probs") or []
+            retest_lp: list[float] = []
+            esc_lp: list[float] = []
+            for item in top:
+                if not isinstance(item, dict):
+                    continue
+                cand = str(item.get("token") or item.get("tok_str") or "")
+                lp = item.get("logprob")
+                if lp is None and item.get("prob") is not None:
+                    prob = float(item["prob"])
+                    lp = math.log(prob) if prob > 0 else -1e9
+                if lp is None:
+                    continue
+                if cand.startswith("re") and "retest".startswith(cand):
+                    retest_lp.append(float(lp))
+                elif cand.startswith("esc") and "escalate".startswith(cand):
+                    esc_lp.append(float(lp))
+            if retest_lp and esc_lp:
+                return _logsumexp(retest_lp) - _logsumexp(esc_lp)
+            return None
+        prefix += tok
+    return None
+
+
+def apply_abstain_threshold(
+    decision: Decision,
+    margin: float | None,
+    threshold: float | None,
+) -> Decision:
+    """Override ``retest`` to ``escalate`` when the action logit margin falls below ``threshold``."""
+    if (
+        threshold is not None
+        and margin is not None
+        and decision.action == "retest"
+        and margin < threshold
+    ):
+        return Decision("escalate")
+    return decision
+
+
 def fetch_name(
     url: str,
     payload: dict[str, object],
@@ -703,10 +762,12 @@ def fetch_name(
     maxlen: int = DEFAULT_NAME_MAXLEN,
     tokenizer: str | None = None,
     system: str | None = None,
+    abstain_threshold: float | None = None,
 ) -> Decision:
     """Name task on ``/completion``. One adapter is enabled for this request."""
-    from .local_lora import complete_url
+    from .local_lora import complete_url, last_call
 
+    allowed = hit_names(payload)
     text = complete_url(
         url,
         "name",
@@ -715,8 +776,12 @@ def fetch_name(
         maxlen=maxlen,
         timeout=timeout,
         tokenizer=tokenizer,
+        grammar=name_grammar(allowed),
+        n_probs=5,
     )
-    return parse_decision(text, hit_names(payload))
+    decision = parse_decision(text, allowed)
+    margin = action_logit_margin(last_call().get("completion_probabilities"))
+    return apply_abstain_threshold(decision, margin, abstain_threshold)
 
 
 NEG_SEVERE_PCT_IN = 0.50

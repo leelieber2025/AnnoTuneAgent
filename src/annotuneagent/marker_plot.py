@@ -14,7 +14,7 @@ import scanpy as sc
 from anndata import AnnData
 from scipy import sparse
 
-from .evidence import measure_gene
+from .evidence import logfc_pseudocount, measure_gene
 from .markers import _page_list, load_entries
 
 MIN_PCT_IN = 0.25
@@ -95,7 +95,10 @@ def select_marker_panels(
             means = sums / np.maximum(type_sizes, 1)
             competitor_means = [float(m) for i, m in enumerate(means) if names[i] != name]
             strongest_other = max(competitor_means, default=evidence.mean_out)
-            specificity_logfc = float(np.log2((evidence.mean_in + 1) / (strongest_other + 1)))
+            pseudo = logfc_pseudocount(adata)
+            specificity_logfc = float(
+                np.log2((evidence.mean_in + pseudo) / (strongest_other + pseudo))
+            )
             adjusted_pvalue = (
                 min(1.0, evidence.pvalue * n_tests) if evidence.pvalue is not None else None
             )

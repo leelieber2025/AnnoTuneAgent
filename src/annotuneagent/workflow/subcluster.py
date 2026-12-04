@@ -221,7 +221,7 @@ def _withhold_shared_mural(row: dict) -> bool:
 
 
 def _annotate_split_children(
-    adata, cluster_key, part, hypotheses, min_margin, ranker, conformal_q
+    adata, cluster_key, part, hypotheses, min_margin
 ) -> list[dict[str, object]]:
     """Score each child against every other cell, including cells outside the parent.
 
@@ -240,8 +240,6 @@ def _annotate_split_children(
             _SPLIT_SCORE_KEY,
             hypotheses,
             min_margin,
-            ranker,
-            conformal_q,
             clusters=wanted,
         )
     finally:
@@ -323,8 +321,6 @@ def _split_lineage_disagreements(
     resolved,
     *,
     min_margin,
-    ranker,
-    conformal_q,
     min_subcluster_cells,
     species,
     dag,
@@ -354,7 +350,7 @@ def _split_lineage_disagreements(
         if _check_agreed(record):
             continue
         name = _proposal_name(record, "name")
-        other = _proposal_name(record, "ml") or _checked_name(record)
+        other = _checked_name(record)
         if other == name:
             other = None
         if other is None:
@@ -387,7 +383,7 @@ def _split_lineage_disagreements(
         if int(part.obs[SUBCLUSTER_KEY].astype(str).nunique()) > 2:
             continue
         child_records = _annotate_split_children(
-            adata, cluster_key, part, kept, min_margin, ranker, conformal_q
+            adata, cluster_key, part, kept, min_margin
         )
         pair = _endothelial_pericyte_calls(name, other)
         if pair:
@@ -438,14 +434,12 @@ def _publish_child_records(children: list[dict]) -> list[dict]:
     return rows
 
 
-def _annotate(adata, cluster_key, hypotheses, min_margin, ranker, conformal_q, clusters=None):
+def _annotate(adata, cluster_key, hypotheses, min_margin, clusters=None):
     return annotate(
         adata,
         cluster_key,
         hypotheses,
         min_margin=min_margin,
-        ranker=ranker,
-        conformal_q=conformal_q,
         clusters=clusters,
     )
 

@@ -10,7 +10,6 @@ from functools import lru_cache
 from pathlib import Path
 
 from ..arbitrate import DEFAULT_MIN_MARGIN
-from ..decide import MlResult
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +77,6 @@ def settle_cluster(
     *,
     marker: str | None,
     name: str | None,
-    ml: MlResult | None,
     added: list[str],
     cells: int | None = None,
     failed: bool = False,
@@ -93,46 +91,13 @@ def settle_cluster(
     unexplained: list[str] | None = None,
     check: dict[str, object] | None = None,
 ) -> dict[str, object]:
-    """Write one name from marker, name, and ML.
-
-    Exact, ancestor, and descendant Cell Ontology relations are one lineage.
-    Siblings are not. When ``check`` agrees or replaces, that name is written
-    and the marker score does not override it, unless the name is fibroblast,
-    smooth muscle cell, macrophage, or monocyte and the marker is a
-    program-specific type on another lineage. When ``check`` drops the
-    proposal, the marker score can still name the cluster. A marker margin
-    below ``min_margin`` does the same, unless name and
-    ML agree on a descendant of the marker call: that descendant is written
-    and the close-score hint stays. When one model says fibroblast and the
-    other says alveolar fibroblast, and that panel is on, the finer name is
-    written. A model that names a macrophage subtype keeps that subtype when
-    its panel is on. Platelet or megakaryocyte yields to a monocyte program that is
-    also on. A cluster under 40 cells with two programs on is not named when
-    marker, name, and ML do not all give the same name. When they do, that
-    name is written and the hint lists every detected program from high score
-    to low. NK and T programs that are both enriched against the other cells
-    do not receive one title, unless the top panel is a specific mature NK T
-    cell. CD4 and CD8 names in the same call write T cell
-    instead of either child. Effector-memory CD8 does not win when a MAIT
-    marker is enriched. A failed marker score with no ontology name
-    writes nothing. Agreement does not pick the name. Agreement is written
-    only when that name's positive panel is specific. A detected panel that
-    is not specific stays a review item. When no candidate panel is detected
-    in the majority of the cluster, no name is written, unless the name model
-    and the ML model are one lineage. That name stays, and the hint lists the
-    genes the dictionary did not cover. Endothelial cell is still written when
-    the other call is pericyte, an endothelial gene is enriched, and no
-    pericyte program gene is.
-    """
-    ml_name = ml.names[0] if ml is not None and ml.status == "named" and ml.names else None
+    """Write one name from marker score, name model, and check rule."""
     proposals: list[dict[str, str]] = []
     if name:
         proposals.append({"source": "name", "name": name})
-    if ml_name and check is None:
-        proposals.append({"source": "ml", "name": ml_name})
     if check is not None and check.get("action") == "replace" and check.get("name"):
         proposals.append({"source": "check", "name": str(check["name"])})
-    spoken = {"marker": marker, "name": name, "ml": ml_name}
+    spoken = {"marker": marker, "name": name}
     if cytotoxic_mixture(ranking):
         return {
             "proposals": proposals,
@@ -188,17 +153,14 @@ def settle_cluster(
         and cells < MIN_SUBCLUSTER_CELLS
         and _mixed_programs(ranking, species, dag, label_map)
     )
-    if ml is not None:
-        unanimous = bool(marker and name and ml_name and marker == name == ml_name)
-    else:
-        unanimous = bool(
-            marker
-            and name
-            and (marker == name or _same_lineage(marker, name, species, dag, label_map))
-        )
+    unanimous = bool(
+        marker
+        and name
+        and (marker == name or _same_lineage(marker, name, species, dag, label_map))
+    )
     if mixed and not unanimous:
         label = None
-    model_failed = failed or (ml is not None and ml.status == "failed")
+    model_failed = failed
     hint = None
     if mixed and label is None:
         status, reason = "review", "mixed_programs"
@@ -307,7 +269,7 @@ def _choose_label(
                 if specific_only:
                     return specific_only, [], close
                 return None, [], close
-            spoken = {"marker": marker_name, "name": None, "ml": None}
+            spoken = {"marker": marker_name, "name": None}
         else:
             # Hard guardrail: a severe blocking negative marker (pct_in >= 0.50 & logfc >= 2.0)
             # or a negative conflict with <2 positive markers vetoes the proposal.
@@ -382,7 +344,7 @@ def _choose_label(
                 return off or chosen, [], close
             return None, [], close
     items: list[tuple[str, str]] = [
-        (key, str(spoken[key])) for key in ("marker", "name", "ml") if spoken[key]
+        (key, str(spoken[key])) for key in ("marker", "name") if spoken[key]
     ]
     if not items:
         return None, [], close
@@ -392,17 +354,7 @@ def _choose_label(
 
     components = _components(items, species, dag, label_map)
     components.sort(key=len, reverse=True)
-    agreed_model = spoken["name"] if spoken["name"] and spoken["name"] == spoken["ml"] else None
     marker_name = spoken["marker"]
-    if (
-        close
-        and agreed_model
-        and marker_name
-        and agreed_model != marker_name
-        and accepted(agreed_model)
-        and _is_descendant(agreed_model, marker_name, species, dag, label_map)
-    ):
-        return agreed_model, _outside(components, agreed_model), close
     agreed = (
         components[0] if len(components) == 1 or len(components[0]) > len(components[1]) else None
     )
@@ -564,7 +516,7 @@ def _t_cell_if_both_arms(
     if not chosen or not species or dag is None or label_map is None:
         return None
     names = [str(chosen)]
-    for key in ("marker", "name", "ml"):
+    for key in ("marker", "name"):
         value = spoken.get(key)
         if value:
             names.append(str(value))
@@ -611,7 +563,7 @@ _NAMED_CHILD_RULES: tuple[tuple[str, frozenset[str] | None], ...] = (
 
 def _keep_named_child(names, spoken, ranking, species, dag, label_map) -> str | None:
     """Keep a model-named descendant of a broad parent when its own panel is on."""
-    spoken_models = [name for name in (spoken.get("name"), spoken.get("ml")) if name]
+    spoken_models = [name for name in (spoken.get("name"),) if name]
     for parent, allowed in _NAMED_CHILD_RULES:
         if parent not in names:
             continue
@@ -882,25 +834,16 @@ def _marker_call(record: dict) -> str | None:
 
 
 def _name_and_marker_name(record: dict, species, dag, label_map) -> str | None:
-    """Finer name when the name model and the marker score are one lineage.
-
-    An ML call on another lineage cancels the agreement. The ML model is not
-    required when it did not run.
-    """
+    """Finer name when the name model and the marker score are one lineage."""
     name = _proposal_name(record, "name")
     marker = _marker_call(record)
     if not name or not marker:
-        return None
-    ml = _proposal_name(record, "ml")
-    if ml and not _same_lineage(ml, name, species, dag, label_map):
         return None
     if name != marker and not _same_lineage(name, marker, species, dag, label_map):
         return None
     chosen = name
     if marker != chosen and _is_descendant(marker, chosen, species, dag, label_map):
         chosen = marker
-    if ml and ml != chosen and _is_descendant(ml, chosen, species, dag, label_map):
-        chosen = ml
     return chosen
 
 
@@ -974,19 +917,6 @@ def _guard_written_label(record: dict, *, species=None, dag=None, label_map=None
             record["hint"] = "endothelial cell rather than pericyte"
             record["final_status"] = "review"
             record["final_reason"] = "endothelial_not_pericyte"
-            record["arbitration"] = True
-            return False
-        agreed = _agreed_model_name(record, species, dag, label_map)
-        if agreed:
-            record["written_label"] = agreed
-            note = _unexplained_hint(unexplained)
-            previous = record.get("hint")
-            if previous and note not in str(previous):
-                record["hint"] = f"{previous}; {note}"
-            elif not previous:
-                record["hint"] = note
-            record["final_status"] = "review"
-            record["final_reason"] = "model_agreement"
             record["arbitration"] = True
             return False
         record["written_label"] = None
@@ -1152,19 +1082,6 @@ def _specific_marker_against_absent_program(record: dict, marker, label: str) ->
     return label_row is None or label_row.get("program_on") is not True
 
 
-def _agreed_model_name(record: dict, species, dag, label_map) -> str | None:
-    """Finer name when the name and ML calls are one lineage. Otherwise none."""
-    name = _proposal_name(record, "name")
-    ml = _proposal_name(record, "ml")
-    if not name or not ml:
-        return None
-    if name != ml and not _same_lineage(name, ml, species, dag, label_map):
-        return None
-    if name != ml and _is_descendant(ml, name, species, dag, label_map):
-        return ml
-    return name
-
-
 def _flag_labels_without_markers(
     records: list[dict],
     resolved: dict,
@@ -1215,12 +1132,6 @@ def _flag_labels_without_markers(
         marker = record.get("cell_type") if record.get("status") == "label" else None
         marker_passed = bool(marker) and marker_status.get(marker) == "selected"
         marker_untried = bool(marker) and marker not in marker_status and marker not in failed
-        agreed = _agreed_model_name(record, species, dag, label_map)
-        # Agreement keeps the title against another marker call. It yields when
-        # that marker program is specific and the agreed program is not on.
-        agreed_on_label = agreed is not None and _same_lineage(
-            agreed, str(label), species, dag, label_map
-        )
         checked = _checked_name(record)
         checked_on_label = checked is not None and _same_lineage(
             checked, str(label), species, dag, label_map
@@ -1231,7 +1142,6 @@ def _flag_labels_without_markers(
             and marker != label
             and (marker_passed or marker_untried)
             and not (checked_on_label and not program_yields)
-            and not (agreed_on_label and not program_yields)
         ):
             changed = True
             record["written_label"] = marker
@@ -1239,17 +1149,6 @@ def _flag_labels_without_markers(
             record["final_reason"] = "marker_rule"
             record["hint"] = None
             resolved[cluster] = {cluster: str(marker)}
-            _sync_guard(record, resolved, species=species, dag=dag, label_map=label_map)
-            continue
-        if agreed and not agreed_on_label:
-            changed = True
-            record["written_label"] = agreed
-            record["final_status"] = "named"
-            record["final_reason"] = (
-                "evidence_conflict" if marker and marker != agreed else "evidence_agreement"
-            )
-            record["hint"] = f"conflict: marker {marker}" if marker and marker != agreed else None
-            resolved[cluster] = {cluster: agreed}
             _sync_guard(record, resolved, species=species, dag=dag, label_map=label_map)
             continue
         if record.get("final_reason") == "no_marker_passed":

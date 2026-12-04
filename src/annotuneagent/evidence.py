@@ -22,6 +22,62 @@ from scipy import sparse, stats
 # (log fold-change). Equal inside and outside levels are ambient and do not.
 NEGATIVE_PRESENT_PCT = 0.25
 NEGATIVE_MIN_LOGFC = 1.0
+CP10K_TARGET = 10000.0
+
+# Lightweight HGNC/MGI historical symbol fallbacks for legacy GEO / CellRanger 2-3 matrices.
+# Used ONLY when the canonical symbol is absent from var_names and a unique alias is present.
+GENE_ALIASES: dict[str, tuple[str, ...]] = {
+    "JCHAIN": ("IGJ",),
+    "ACP3": ("ACPP",),
+    "MS4A1": ("CD20",),
+    "PTPRC": ("CD45",),
+    "NCAM1": ("CD56",),
+    "FCGR3A": ("CD16",),
+    "IL2RA": ("CD25",),
+    "SELL": ("CD62L",),
+    "SELP": ("CD62P",),
+    "PECAM1": ("CD31",),
+    "ENG": ("CD105",),
+    "THY1": ("CD90",),
+    "NT5E": ("CD73",),
+    "TFRC": ("CD71",),
+    "MME": ("CD10",),
+    "KLRB1": ("CD161",),
+    "KLRD1": ("CD94",),
+    "PDCD1": ("PD1", "CD279"),
+    "CTLA4": ("CD152",),
+    "ITGAX": ("CD11C",),
+    "ITGAM": ("CD11B",),
+    "Jchain": ("Igj",),
+    "Acp3": ("Acpp",),
+    "Ms4a1": ("Cd20",),
+    "Ptprc": ("Cd45",),
+    "Ncam1": ("Cd56",),
+    "Pecam1": ("Cd31",),
+    "Itgax": ("Cd11c",),
+    "Itgam": ("Cd11b",),
+}
+
+
+def resolve_gene_aliases(genes: list[str], present: set[str]) -> dict[str, str]:
+    """Map canonical marker symbols to actual ``var_names`` entries using ``GENE_ALIASES``."""
+    resolved: dict[str, str] = {}
+    for gene in genes:
+        if gene in present:
+            resolved[gene] = gene
+            continue
+        aliases = [alias for alias in GENE_ALIASES.get(gene, ()) if alias in present]
+        if len(aliases) == 1:
+            resolved[gene] = aliases[0]
+    return resolved
+
+
+def logfc_pseudocount(adata: AnnData) -> float:
+    """CP10K-equivalent linear pseudocount so ``norm='shifted'`` matches ``norm='log1p'``."""
+    target = adata.uns.get("annotune_norm_target")
+    if isinstance(target, (int, float)) and math.isfinite(target) and target > 0:
+        return float(target) / CP10K_TARGET
+    return 1.0
 
 
 _LOG1P_MAX = 30.0
@@ -219,6 +275,7 @@ def marker_statistics(
     logfc = np.zeros((n_clusters, n_genes), dtype=np.float64)
     pvalues = np.ones((n_clusters, n_genes), dtype=np.float64)
     tie_term = np.zeros(n_genes, dtype=np.float64)
+    pseudocount = logfc_pseudocount(adata)
     chunk = max(1, _MARKER_CHUNK_BYTES // (8 * max(n_obs, 1)))
     for offset in range(0, n_genes, chunk):
         stop = min(n_genes, offset + chunk)
@@ -235,6 +292,7 @@ def marker_statistics(
             logfc,
             pvalues,
             tie_term,
+            pseudocount,
         )
         _exact_small_clusters(block, codes, n_in, pvalues, tie_term, offset)
     rows: list[dict[str, tuple[float, float, float, float, float, float]]] = []
@@ -278,6 +336,7 @@ def _score_block(
     logfc: np.ndarray,
     pvalues: np.ndarray,
     tie_term: np.ndarray,
+    pseudocount: float,
 ) -> None:
     n_chunk = block.shape[0]
 
@@ -293,6 +352,7 @@ def _score_block(
             logfc,
             pvalues,
             tie_term,
+            pseudocount,
             offset,
             start,
             stop,
@@ -329,6 +389,7 @@ def _marker_chunk(
     logfc,
     pvalues,
     tie_term,
+    pseudocount,
     offset,
     start,
     stop,
@@ -364,7 +425,7 @@ def _marker_chunk(
             pct_in[cluster, gene] = count_in[cluster] / n1
             pct_out[cluster, gene] = (total_count - count_in[cluster]) / n2
             logfc[cluster, gene] = math.log2(
-                (mean_in[cluster, gene] + 1.0) / (mean_out[cluster, gene] + 1.0)
+                (mean_in[cluster, gene] + pseudocount) / (mean_out[cluster, gene] + pseudocount)
             )
             pvalues[cluster, gene] = 1.0
         if constant:
@@ -513,7 +574,8 @@ def undeclared_groups(
     n_out = n_obs - n_in
     mean_in = sums / n_in[:, None]
     mean_out = (totals - sums) / n_out[:, None]
-    changes = np.log2((mean_in + 1.0) / (mean_out + 1.0))
+    pseudocount = logfc_pseudocount(adata)
+    changes = np.log2((mean_in + pseudocount) / (mean_out + pseudocount))
     names = np.asarray(adata.var_names.astype(str))
     blocked = np.fromiter((name in declared for name in names), dtype=bool, count=names.size)
     chosen: list[list[str]] = []

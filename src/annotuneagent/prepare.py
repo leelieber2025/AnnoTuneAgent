@@ -754,10 +754,13 @@ def _normalize(adata: AnnData, transform: str) -> None:
         totals = np.asarray(adata.X.sum(axis=1)).ravel()
         if totals.size == 0 or not np.isfinite(totals).all() or float(np.median(totals)) <= 0:
             raise ValueError("shifted logarithm needs a positive median library size")
+        target_sum = float(np.median(totals))
         sc.pp.normalize_total(adata, target_sum=None)
     else:
-        sc.pp.normalize_total(adata, target_sum=1e4)
+        target_sum = 1e4
+        sc.pp.normalize_total(adata, target_sum=target_sum)
     sc.pp.log1p(adata)
+    adata.uns["annotune_norm_target"] = target_sum
 
 
 def _integer_counts(matrix) -> bool:

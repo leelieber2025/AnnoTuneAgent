@@ -156,10 +156,6 @@ def _title_is_clear(record: dict) -> bool:
         return False
     if record.get("final_reason") == "subcluster_labels":
         return False
-    name = _proposal_name(record, "name")
-    ml = _proposal_name(record, "ml")
-    if name == label and ml == label:
-        return True
     if _checked_name(record) == str(label) and record.get("final_reason") == "check_rule":
         return True
     return (

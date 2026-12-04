@@ -375,15 +375,19 @@ def test_chat_reply_without_choices_is_a_runtime_error(monkeypatch):
 def test_fetch_name_reads_a_completion(monkeypatch):
     from annotuneagent import decide
 
-    monkeypatch.setattr(
-        "annotuneagent.local_lora.complete_url",
-        lambda url, task, system, payload, *, maxlen, timeout, tokenizer: json.dumps(
-            {"action": "retest", "names": ["T cell"]}
-        ),
-    )
+    seen = {}
+
+    def stub(url, task, system, payload, *, maxlen, timeout, tokenizer, grammar=None, n_probs=0):
+        seen["grammar"] = grammar
+        seen["n_probs"] = n_probs
+        return json.dumps({"action": "retest", "names": ["T cell"]})
+
+    monkeypatch.setattr("annotuneagent.local_lora.complete_url", stub)
     decision = decide.fetch_name("http://127.0.0.1:8080", {"dictionary_hits": [{"name": "T cell"}]})
     assert decision.action == "retest"
     assert decision.names == ("T cell",)
+    assert seen["grammar"] is not None and "T cell" in seen["grammar"]
+    assert seen["n_probs"] == 5
 
 
 def test_rank_measurements_reads_detection_for_ranked_genes():

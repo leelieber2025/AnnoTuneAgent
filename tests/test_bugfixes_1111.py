@@ -109,14 +109,13 @@ def test_report_shows_an_ml_escalation():
     assert _proposal_name(record, "ml") is None
 
 
-def test_repeated_lora_flags_are_read(monkeypatch):
+def test_lora_flag_is_read(monkeypatch):
     argv = [
         "/opt/llama-server",
         "-m",
         "/m/base.gguf",
         "--lora",
         "/m/name.gguf",
-        "--lora=/m/ml.gguf",
         "--ctx-size=8192",
         "--port",
         "8080",
@@ -138,7 +137,7 @@ def test_repeated_lora_flags_are_read(monkeypatch):
     monkeypatch.setattr(ll, "_listen_port", lambda pid: 8080)
     monkeypatch.setattr(ll, "_health_ok", lambda url: True)
     (found,) = ll._loaded_servers()
-    assert found["adapters"] == {"name": "/m/name.gguf", "ml": "/m/ml.gguf"}
+    assert found["adapters"] == {"name": "/m/name.gguf"}
     assert found["ctx"] == 8192
 
 
@@ -214,7 +213,7 @@ def test_url_requests_enable_the_adapter_by_file_name(monkeypatch, listed, name_
     assert seen["url"] == "http://h:8080/completion"
     enabled = [item["id"] for item in seen["lora"] if item["scale"] == 1.0]
     assert enabled == [name_id]
-    assert sorted(item["id"] for item in seen["lora"]) == [0, 1]
+    assert seen["lora"] == [{"id": name_id, "scale": 1.0}]
 
 
 def test_failed_adapter_list_is_not_cached(monkeypatch):

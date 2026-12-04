@@ -92,7 +92,6 @@ from .rules import (
     LABEL_KEY,
     MIN_AUTOLABEL_CELLS,
     MIN_SUBCLUSTER_CELLS,
-    _agreed_model_name,
     _also_clean,
     _check_agreed,
     _checked_name,
@@ -167,6 +166,57 @@ from .subcluster import (
 logger = logging.getLogger(__name__)
 
 
+_ORGAN_SIGNATURES: dict[str, dict[str, tuple[str, ...]]] = {
+    "human": {
+        "brain": ("SLC17A7", "MOG", "MBP", "GFAP", "AQP4", "SNAP25"),
+        "lung": ("SFTPC", "SFTPB", "AGER", "SCGB1A1", "FOXJ1"),
+        "liver": ("ALB", "CYP3A4", "APOB", "HP", "ASGR1"),
+        "kidney": ("NPHS2", "UMOD", "AQP2", "SLC12A1", "CUBN"),
+        "pancreas": ("INS", "GCG", "SST", "PRSS1", "CPA1"),
+        "heart": ("MYH6", "MYH7", "TNNT2", "RYR2", "NPPA"),
+        "skin": ("KRT1", "KRT10", "KRT14", "FLG", "DSG1"),
+        "intestine": ("FABP1", "MUC2", "VIL1", "SI", "DEFA5"),
+    },
+    "mouse": {
+        "brain": ("Slc17a7", "Mog", "Mbp", "Gfap", "Aqp4", "Snap25"),
+        "lung": ("Sftpc", "Sftpb", "Ager", "Scgb1a1", "Foxj1"),
+        "liver": ("Alb", "Cyp3a11", "Apob", "Hp", "Asgr1"),
+        "kidney": ("Nphs2", "Umod", "Aqp2", "Slc12a1", "Cubn"),
+        "pancreas": ("Ins1", "Ins2", "Gcg", "Sst", "Cpa1"),
+        "heart": ("Myh6", "Myh7", "Tnnt2", "Ryr2", "Nppa"),
+        "skin": ("Krt1", "Krt10", "Krt14", "Flg", "Dsg1a"),
+        "intestine": ("Fabp1", "Muc2", "Vil1", "Sis", "Lyz1"),
+    },
+}
+
+
+def suggest_tissues(adata: AnnData, species: str | None) -> list[str]:
+    """Sniff organ-specific markers when ``tissue`` was omitted and suggest ``--tissue`` pages."""
+    if not species or adata.n_obs == 0:
+        return []
+    sigs = _ORGAN_SIGNATURES.get(species.strip().lower())
+    if not sigs:
+        return []
+    var_index = {str(name): idx for idx, name in enumerate(adata.var_names)}
+    available = set(tissue_pages(species))
+    suggested: list[str] = []
+    for organ, genes in sigs.items():
+        if available and organ not in available:
+            continue
+        hits = 0
+        for gene in genes:
+            idx = var_index.get(gene)
+            if idx is None:
+                continue
+            col = adata.X[:, idx]
+            vals = col.toarray().ravel() if hasattr(col, "toarray") else col
+            if float((vals > 0).mean()) >= 0.02 and float(vals.mean()) >= 0.1:
+                hits += 1
+        if hits >= 2:
+            suggested.append(organ)
+    return suggested
+
+
 def run(
     adata: AnnData,
     cluster_key: str,
@@ -176,8 +226,6 @@ def run(
     hypotheses: list[Hypothesis] | None = None,
     user_hypotheses: list[Hypothesis] | None = None,
     min_margin: float = DEFAULT_MIN_MARGIN,
-    ranker: object | None = None,
-    conformal_q: float | None = None,
     catalog: list[Hypothesis] | None = None,
     models: ModelChain | None = None,
     stage: str = "",
@@ -255,7 +303,7 @@ def run(
     pool = list(catalog) if catalog is not None else list(kept)
     started = time.perf_counter()
     with _timed("run  score markers") as note:
-        records = _annotate(adata, cluster_key, kept, min_margin, ranker, conformal_q)
+        records = _annotate(adata, cluster_key, kept, min_margin)
         labeled = sum(record["status"] == "label" for record in records)
         note["detail"] = f"{labeled} of {len(records)} clusters labeled"
     used = {item.name for item in kept}
@@ -272,7 +320,7 @@ def run(
     if extras:
         kept = [*kept, *extras]
         with _timed("run  score added markers") as note:
-            records = _annotate(adata, cluster_key, kept, min_margin, ranker, conformal_q)
+            records = _annotate(adata, cluster_key, kept, min_margin)
             note["detail"] = f"{len(extras)} added"
     children: list[dict[str, object]] = []
     if subcluster:
@@ -287,7 +335,7 @@ def run(
                 if not _subcluster(part):
                     continue
                 child_records = _annotate_split_children(
-                    adata, cluster_key, part, kept, min_margin, ranker, conformal_q
+                    adata, cluster_key, part, kept, min_margin
                 )
                 for child in child_records:
                     child["parent"] = str(record["cluster"])
@@ -323,8 +371,6 @@ def run(
             donor=_one_donor(adata, donor),
             model_clusters=model_clusters,
             min_margin=min_margin,
-            ranker=ranker,
-            conformal_q=conformal_q,
         )
     dag = label_map = None
     if species:
@@ -389,8 +435,6 @@ def run(
                 by_parent,
                 resolved,
                 min_margin=min_margin,
-                ranker=ranker,
-                conformal_q=conformal_q,
                 min_subcluster_cells=min_subcluster_cells,
                 species=species,
                 dag=dag,
@@ -431,8 +475,6 @@ def run(
                         donor=_one_donor(adata, donor),
                         model_clusters=None,
                         min_margin=min_margin,
-                        ranker=ranker,
-                        conformal_q=conformal_q,
                     )
                 )
                 for parent_id, parent_record in active_parents.items():
@@ -547,6 +589,7 @@ def run(
         "cluster_key": cluster_key,
         "doublets": doublet_summary(prep_report(adata) or adata.uns.get("annotune_prep")),
         "tissue": tissue,
+        "suggested_tissues": suggest_tissues(adata, species) if tissue is None else [],
         "tissues": tissue_pages(species) if species else [],
         "marker_thresholds": {
             "min_pct_in": MIN_PCT_IN,
@@ -562,6 +605,11 @@ def run(
             key=lambda row: _cluster_order(str(row["cluster"])),
         )
     )
+    if report["suggested_tissues"]:
+        logger.info(
+            "run  hint  tissue was omitted; detected organ markers suggest --tissue %s",
+            ",".join(report["suggested_tissues"]),
+        )
     logger.info(
         "run  done  %.1fs  %d of %d clusters named",
         time.perf_counter() - started,
