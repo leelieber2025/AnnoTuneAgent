@@ -371,6 +371,16 @@ def _ribosomal_signature(adata: AnnData, cluster: str) -> bool:
     return bool(outside) and float(np.median(outside)) >= 0.7
 
 
+def _has_detected_program(record: dict) -> bool:
+    """True when the cluster already expresses a detected cell-type program."""
+    for row in record.get("ranking") or []:
+        if row.get("eligible") is False:
+            continue
+        if row.get("program_on") and (row.get("lead_genes") or float(row.get("score") or 0.0) > 0):
+            return True
+    return False
+
+
 def _drop_ribosomal_clusters(
     adata,
     cluster_key,
@@ -384,9 +394,10 @@ def _drop_ribosomal_clusters(
     """Remove an untitled cluster whose only enrichment is shared ribosomal genes.
 
     A missing title does not remove a cluster. The cells are removed only when
-    that cluster also has no program of its own in the leading genes. A cluster
-    that already has a written title stays. The enriched-gene paragraph is
-    stored before the cells leave, so the report still prints it.
+    that cluster also has no program of its own in the leading genes and no
+    detected dictionary program. A cluster that already has a written title
+    stays. The enriched-gene paragraph is stored before the cells leave, so
+    the report still prints it.
     """
     try:
         _wf().wilcoxon_order(adata, cluster_key)
@@ -401,6 +412,8 @@ def _drop_ribosomal_clusters(
     for record in records:
         cluster = str(record["cluster"])
         if record.get("written_label") or record.get("final_reason") == "subcluster_labels":
+            continue
+        if _has_detected_program(record):
             continue
         if not _ribosomal_signature(adata, cluster):
             continue
@@ -440,39 +453,33 @@ def _drop_ribosomal_clusters(
             adata.obs[cluster_key] = column.cat.remove_unused_categories()
 
 
-def _fill_blank_labels_by_umap(
-    adata, cluster_key, records, resolved, species, dag, label_map
-) -> None:
-    """Give a blank cluster a name that is already written on a neighbor.
+_KNN_HINT_MIN_SHARE = 0.50
 
-    Two clusters are connected when their closest cells are within two typical
-    neighbor spacings. The blank cluster takes the connected name with the
-    smaller distance. A name withheld as ``out_of_dictionary`` is not copied.
-    The hint records the neighbor and the distance.
+
+def _hint_blank_labels_by_knn(adata, cluster_key, records, resolved) -> None:
+    """Annotate an unlabeled cluster's hint with its dominant high-dimensional kNN neighbor.
+
+    Uses the high-dimensional neighbor graph (``adata.obsp["connectivities"]``) rather
+    than 2D UMAP coordinates, and only writes a hint when a single labeled neighbor
+    carries at least half of the cluster's outgoing connectivity weight. Never writes
+    a hard ``written_label`` or overrides an abstention.
     """
-    if "X_umap" not in adata.obsm:
+    if "connectivities" not in adata.obsp:
         return
-    coords = np.asarray(adata.obsm["X_umap"], dtype=float)
-    if coords.ndim != 2 or coords.shape[0] != adata.n_obs or coords.shape[1] < 2:
-        return
-    spacing = _umap_spacing(coords)
-    if spacing is None:
+    graph = sparse.csr_matrix(adata.obsp["connectivities"])
+    if graph.shape != (adata.n_obs, adata.n_obs):
         return
     labels = adata.obs[cluster_key].astype(str).to_numpy()
     by_id = {str(record["cluster"]): record for record in records}
-    donors = []
+    donors: dict[str, str] = {}
     for cluster, record in by_id.items():
         if not record.get("written_label"):
             continue
         if record.get("final_reason") in {"out_of_dictionary", "subcluster_labels"}:
             continue
-        donors.append((cluster, str(record["written_label"])))
+        donors[cluster] = str(record["written_label"])
     if not donors:
         return
-    # A gap of about one neighbor is still the same neighborhood on the UMAP.
-    limit = 2 * spacing
-    del species, dag, label_map
-    clouds = {cluster: coords[labels == cluster] for cluster, _label in donors}
     for record in records:
         cluster = str(record["cluster"])
         if (
@@ -484,45 +491,28 @@ def _fill_blank_labels_by_umap(
         mapping = resolved.get(cluster)
         if mapping and set(mapping) != {cluster}:
             continue
-        own = coords[labels == cluster]
-        if own.size == 0:
+        inside = np.flatnonzero(labels == cluster)
+        if len(inside) == 0:
             continue
-        measured = []
-        for other, label in donors:
-            cloud = clouds.get(other)
-            if other == cluster or cloud is None or cloud.size == 0:
+        sub = graph[inside].tocoo()
+        totals: dict[str, float] = {}
+        outgoing = 0.0
+        for col, weight in zip(sub.col, sub.data, strict=True):
+            other = str(labels[int(col)])
+            if other == cluster:
                 continue
-            measured.append((_min_point_distance(own, cloud), other, label))
-        if not measured:
+            w = float(weight)
+            outgoing += w
+            if other in donors:
+                totals[other] = totals.get(other, 0.0) + w
+        if outgoing <= 0 or not totals:
             continue
-        best_distance, best_other, best_label = min(measured, key=lambda item: item[0])
-        if best_distance > limit:
+        best_other, best_weight = max(totals.items(), key=lambda item: (item[1], item[0]))
+        share = best_weight / outgoing
+        if share < _KNN_HINT_MIN_SHARE:
             continue
-        note = f"near {best_other} {best_label}, umap distance {best_distance:.2f}"
-        record["written_label"] = best_label
-        record["final_status"] = "named"
-        record["final_reason"] = "near_clear_cluster"
+        note = f"nearest kNN neighbor: {best_other} {donors[best_other]} (share {share:.2f})"
         record["hint"] = note if not record.get("hint") else f"{record['hint']}; {note}"
-        resolved[cluster] = {cluster: best_label}
-
-
-def _umap_spacing(coords: np.ndarray) -> float | None:
-    from scipy.spatial import cKDTree
-
-    if coords.shape[0] < 2:
-        return None
-    distances, _indexes = cKDTree(coords).query(coords, k=2)
-    spacing = float(np.median(distances[:, 1]))
-    if not np.isfinite(spacing) or spacing <= 0:
-        return None
-    return spacing
-
-
-def _min_point_distance(left: np.ndarray, right: np.ndarray) -> float:
-    from scipy.spatial import cKDTree
-
-    distances, _indexes = cKDTree(right).query(left, k=1)
-    return float(np.min(distances))
 
 
 def _umap_adjacency(coords: np.ndarray):

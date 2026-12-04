@@ -67,9 +67,9 @@ and pass them to `run`. {doc}`tutorials/load_model` covers the download, the
 token.
 
 ```python
-model = "/path/to/Qwen3.5-4B-annotune-v9k-name.Q6_K.gguf"
+model = "/path/to/Qwen3.5-4B-annotune-v10.1-name.Q6_K.gguf"
 models = ata.ModelChain(
-    name=ata.TaskEndpoint(base=model, maxlen=2048, server="http://127.0.0.1:8080"),
+    name=ata.TaskEndpoint(base=model, maxlen=3072, server="http://127.0.0.1:8080"),
 )
 report = ata.run(adata, "leiden", species="human", models=models)
 ```
@@ -274,10 +274,14 @@ proposal. The record's `hint` and `final_reason` say why the title was
 written or withheld. Those fields stay on the report.
 `check_rule` means the check wrote or withheld the title.
 
-- `cytotoxic_mixture`: the NK panel and the T panel are both specific. The
-  cluster stays unnamed so it can be split. A top-ranked `mature NK T cell`
-  whose own panel is specific is written as that type. Labels from the split
-  are written only when every child cluster has a label.
+- `cytotoxic_mixture`: both NK and T programs are enriched (either both panels
+  are specific, or one is specific with presence below 75% while the other has
+  at least two enriched lead markers). The cluster stays unnamed so it can be
+  split. A top-ranked `mature NK T cell` whose own panel is specific is written
+  as that type. Kept subclusters are scored against all cells and passed to the
+  name model when configured; once at least two distinct cell types resolve,
+  each labeled child is written while any unresolved sibling stays blank for
+  review.
 
 - `no_marker_passed`: none of the name's cited markers passed the expression
   check. The name stays, the hint reads `no marker passed`, and the dotplot
@@ -295,17 +299,18 @@ written or withheld. Those fields stay on the report.
   to a program-specific marker on another lineage when its own program is off.
 - `mixed_programs`: a cluster under 40 cells shows two programs. It stays
   unnamed. The hint lists the programs.
-- `near_clear_cluster`: a cluster with an unclear name takes the title of the
-  one clear cluster it touches on the neighbor graph or the UMAP. A title is
-  clear when the check rule wrote it, or, when no model ran, when the marker
-  rule wrote it without a hint. A name the model already wrote on the same
-  lineage stays, and the hint names the neighboring cluster. A cluster that
-  touches two lineages is not renamed.
-- `low_quality`: a cluster is removed only when it has no title of its own
-  and at least half of its 20 leading enriched genes are ribosomal
-  proteins detected in at least 70% of the other cells. The hint is
-  `ribosomal genes only`. A missing title does not remove a cluster. A high
-  ribosomal count share does not remove a cluster that already has a title.
+- `near_clear_cluster`: a cluster with an unclear name can inherit a clear
+  neighbor's title when it touches only one lineage. Blank or abstained
+  clusters are never hard-labeled from 2D UMAP coordinates; instead, when a
+  single labeled neighbor carries at least 50% of the cluster's outgoing
+  high-dimensional kNN connectivity (`obsp["connectivities"]`), a read-only
+  `nearest kNN neighbor` hint is recorded.
+- `low_quality`: a cluster is removed only when it has no title of its own,
+  no detected dictionary program (`program_on`), and at least half of its 20
+  leading enriched genes are ribosomal proteins detected in at least 70% of
+  the other cells. The hint is `ribosomal genes only`. A missing title does
+  not remove a cluster. A high ribosomal count share does not remove a cluster
+  that already has a title or a detected cell-type program.
 
 `report["queue"]` lists clusters that still have at least one cell without a
 title. A cluster whose cells are all named, including by a subcluster split,

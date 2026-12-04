@@ -578,7 +578,7 @@ def test_cli_model_path_saves_unresolved_cells(tmp_path: Path, monkeypatch):
 
     def no_name(url, _payload, **_extra):
         calls.append("name:" + url)
-        return Decision("retest", ("A",))
+        return Decision("escalate")
 
     monkeypatch.setattr("annotuneagent.workflow.fetch_name", no_name)
     assert (

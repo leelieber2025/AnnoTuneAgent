@@ -32,6 +32,30 @@ def test_check_keeps_a_supported_name_and_ignores_an_ambient_negative():
     assert result["also_clean"] == []
 
 
+def test_check_distinguishes_moderate_and_severe_negatives():
+    proposal = Hypothesis("T cell", positive=("CD3E", "CD3D"), negative=("MS4A1",))
+    moderate = {
+        "CD3E": _measured("CD3E", 2.0, 0.8),
+        "CD3D": _measured("CD3D", 1.5, 0.7),
+        "MS4A1": _measured("MS4A1", 1.2, 0.35),
+    }
+    res_mod = check_proposal("T cell", [proposal], moderate)
+    assert res_mod["reason"] == "conflict"
+    assert res_mod["severe_negative"] is False
+    assert res_mod["negative_genes"] == ["MS4A1"]
+    assert res_mod["proposal_support"] == 2
+
+    severe = {
+        "CD3E": _measured("CD3E", 2.0, 0.8),
+        "CD3D": _measured("CD3D", 1.5, 0.7),
+        "MS4A1": _measured("MS4A1", 2.5, 0.55),
+    }
+    res_sev = check_proposal("T cell", [proposal], severe)
+    assert res_sev["reason"] == "conflict"
+    assert res_sev["severe_negative"] is True
+    assert res_sev["negative_genes"] == ["MS4A1"]
+
+
 def test_check_drops_a_name_when_a_negative_marker_is_enriched():
     proposal = Hypothesis("T cell", positive=("CD3E", "CD3D"), negative=("MS4A1",))
     measurements = {
@@ -103,9 +127,9 @@ def test_enriched_support_gene_is_listed_and_a_low_one_is_not():
             )
         ],
     )
-    genes = payload["dictionary_hits"][0]["genes"]
+    genes = payload["dictionary_hits"][0]["pos_hit"]
     assert genes == ["Cd3e", "Cd4", "Cd40lg"]
-    assert "Foxp3" not in {item["gene"] for item in payload["genes"]}
+    assert "Foxp3" not in {item["g"] for item in payload["top_genes"]}
 
 
 def test_undetected_gene_is_not_a_dictionary_hit():
@@ -122,7 +146,7 @@ def test_undetected_gene_is_not_a_dictionary_hit():
         tissue="drg",
     )
     assert [item["name"] for item in payload["dictionary_hits"]] == ["sensory neuron"]
-    assert "Nkg7" not in payload["dictionary_hits"][0]["genes"]
+    assert "Nkg7" not in payload["dictionary_hits"][0]["pos_hit"]
 
 
 def test_t_subtype_without_a_receptor_is_not_a_hit():
@@ -207,10 +231,21 @@ def test_cluster_payload_lists_genes_and_dictionary_hits():
         species="human",
         tissue="blood",
     )
-    assert set(payload) == {"species", "tissue", "stage", "genes", "dictionary_hits"}
-    listed = {item["gene"] for item in payload["genes"]}
+    assert set(payload) == {
+        "schema",
+        "species",
+        "tissue",
+        "suspension",
+        "n_cells",
+        "top_genes",
+        "dictionary_hits",
+    }
+    assert payload["schema"] == "v10.1"
+    assert payload["n_cells"] == 20
+    listed = {item["g"] for item in payload["top_genes"]}
     assert payload["dictionary_hits"][0]["name"] == "CD4 T"
-    assert set(payload["dictionary_hits"][0]["genes"]) <= listed
+    assert set(payload["dictionary_hits"][0]["pos_hit"]) <= listed
+    assert payload["dictionary_hits"][0]["absent_pos"] == []
     wilcox = wilcoxon_payload(
         adata,
         "leiden",
@@ -223,6 +258,74 @@ def test_cluster_payload_lists_genes_and_dictionary_hits():
     assert payload_agreement(payload, wilcox)["same_top25_order"] is True
     assert "CD4 T" in {item["name"] for item in payload["dictionary_hits"]}
     assert "dictionary_hits" in SYSTEM_NAME
+
+
+def test_v10_absent_pos_stratified_negatives_and_compact_json():
+    from annotuneagent.decide import ranked_payload, user_text
+
+    payload = ranked_payload(
+        [("CD79A", 2.4), ("JCHAIN", 5.0), ("MILDNEG", 0.5), ("HIGHNEG", 1.5)],
+        {
+            "CD79A": 0.76,
+            "JCHAIN": 0.92,
+            "CD4": 0.14,
+            "MS4A1": 0.02,
+            "MILDNEG": 0.15,
+            "HIGHNEG": 0.40,
+        },
+        [
+            Hypothesis(
+                "B cell",
+                positive=("CD79A", "CD4", "MS4A1", "UNMEASURED_G"),
+                negative=("MILDNEG", "HIGHNEG"),
+            )
+        ],
+        pct_out={
+            "CD79A": 0.10,
+            "JCHAIN": 0.02,
+            "CD4": 0.01,
+            "MS4A1": 0.25,
+            "MILDNEG": 0.02,
+            "HIGHNEG": 0.05,
+        },
+        all_logfc={
+            "CD79A": 2.4,
+            "JCHAIN": 5.0,
+            "CD4": 1.8,
+            "MS4A1": -3.1,
+            "MILDNEG": 0.5,
+            "HIGHNEG": 1.5,
+        },
+        species="human",
+        tissue="lung",
+        n_cells=120,
+    )
+    hit = payload["dictionary_hits"][0]
+    assert hit["pos_hit"] == ["CD79A"]
+    assert hit["low_pos"] == ["CD4"]
+    assert hit["absent_pos"] == ["MS4A1"]
+    assert hit["unmeasured_pos"] == ["UNMEASURED_G"]
+    assert hit["neg_high"] == ["HIGHNEG"]
+    assert hit["neg_low"] == ["MILDNEG"]
+    serialized = user_text("name", payload)
+    assert '": ' not in serialized
+    top_names = {item["g"] for item in payload["top_genes"]}
+    assert "MS4A1" in top_names and "CD4" in top_names
+
+
+def test_check_proposal_accepts_low_pos_and_ignores_ambient_negative():
+    treg = Hypothesis("regulatory T cell", positive=("CD3E", "FOXP3"), negative=("MS4A1",))
+    measurements = {
+        "CD3E": _measured("CD3E", 2.1, 0.80, 0.12),
+        # FOXP3 is low_pos: 14% in cluster, 1% outside, logfc 1.8
+        "FOXP3": _measured("FOXP3", 1.8, 0.14, 0.01),
+        # MS4A1 is ambient: pct_in=0.40, pct_out=0.39 (diff 0.01 < 0.05) -> not a true block
+        "MS4A1": _measured("MS4A1", 1.2, 0.40, 0.39),
+    }
+    res = check_proposal("regulatory T cell", [treg], measurements)
+    assert res["action"] == "escalate"
+    assert res["reason"] == "escalate"
+    assert res["proposal_support"] == 2
 
 
 def test_marker_entry_without_a_name_is_a_value_error():

@@ -43,7 +43,7 @@ _COARSE_SUBCLUSTER = 500
 
 def dictionary_hypotheses(
     species: str,
-    tissue: str | None = None,
+    tissue: str | list[str] | tuple[str, ...] | None = None,
     user: list[Hypothesis] | None = None,
 ) -> list[Hypothesis]:
     """Core and tissue dictionary, with user rows replacing the same name."""
@@ -426,10 +426,11 @@ def _publish_child_records(children: list[dict]) -> list[dict]:
     """Give each remaining child a title field the report can print."""
     rows = [row for item in children for row in item["records"]]
     for record in rows:
-        if record.get("status") == "label" and record.get("cell_type"):
-            record["written_label"] = record.get("written_label") or record["cell_type"]
-        elif "written_label" not in record:
-            record["written_label"] = None
+        if "written_label" not in record:
+            if record.get("status") == "label" and record.get("cell_type"):
+                record["written_label"] = record["cell_type"]
+            else:
+                record["written_label"] = None
         if not record.get("final_reason"):
             record["final_reason"] = (
                 "marker_rule" if record.get("written_label") else "subcluster_labels"
@@ -480,8 +481,13 @@ def _resolved_labels(adata, cluster_key, records, by_parent) -> dict[str, dict[s
         if record["status"] == "label":
             resolved[cluster] = {cluster: str(record["cell_type"])}
             continue
-        if _children_labeled(children):
-            resolved[cluster] = _child_label_map(children)
+        child_map = {
+            str(row["cluster"]): str(row["cell_type"])
+            for row in children
+            if row.get("status") == "label" and row.get("cell_type")
+        }
+        if child_map and (len(child_map) == len(children) or len(set(child_map.values())) >= 2):
+            resolved[cluster] = child_map
     return resolved
 
 

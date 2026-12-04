@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -28,8 +28,8 @@ from ..marker_plot import (
     plot_marker_panels,
     select_marker_panels,
 )
+from ..markers import normalize_tissue, tissue_pages, tissue_text
 from ..markers import parents_for as parents_for
-from ..markers import tissue_pages
 from ..prepare import _timed, doublet_summary, prep_report
 from ..votes import gene_vote as gene_vote
 from ..votes import panel_vote as panel_vote
@@ -55,12 +55,11 @@ from .neighbors import (
     _coarsest,
     _connectivity_ratios,
     _drop_ribosomal_clusters,
-    _fill_blank_labels_by_umap,
+    _hint_blank_labels_by_knn,
     _join_hint,
     _label_groups,
     _linked_clusters,
     _logfc_by_cluster,
-    _min_point_distance,
     _neighbor_vote,
     _other_calls,
     _ribosomal_gene,
@@ -68,7 +67,6 @@ from .neighbors import (
     _title_from_clear_neighbors,
     _title_is_clear,
     _umap_adjacency,
-    _umap_spacing,
     _withdraw_title,
 )
 from .reporting import (
@@ -174,7 +172,7 @@ def run(
     cluster_key: str,
     *,
     species: str | None = None,
-    tissue: str | None = None,
+    tissue: str | Sequence[str] | None = None,
     hypotheses: list[Hypothesis] | None = None,
     user_hypotheses: list[Hypothesis] | None = None,
     min_margin: float = DEFAULT_MIN_MARGIN,
@@ -193,6 +191,10 @@ def run(
     show: bool = False,
 ) -> dict[str, Any]:
     """Collect the marker score and the name result, then write the title.
+
+    ``tissue`` is one dictionary page, or several such as ``["bone", "muscle"]``.
+    A comma-separated string names the same pages. Each page is added to the
+    core dictionary.
 
     The marker score and the name model each return a result. The check rule
     keeps the name, replaces it, or drops it, and the marker score can still
@@ -232,6 +234,7 @@ def run(
     matrix passes the log1p check, and ``uns['rank_genes_groups']`` when it
     runs Wilcoxon.
     """
+    tissue = normalize_tissue(tissue, species)
     if hypotheses is None:
         if species is None:
             raise ValueError("species is required when hypotheses are omitted")
@@ -283,8 +286,8 @@ def run(
                 part = adata[mask].copy()
                 if not _subcluster(part):
                     continue
-                child_records = _annotate(
-                    part, SUBCLUSTER_KEY, kept, min_margin, ranker, conformal_q
+                child_records = _annotate_split_children(
+                    adata, cluster_key, part, kept, min_margin, ranker, conformal_q
                 )
                 for child in child_records:
                     child["parent"] = str(record["cluster"])
@@ -292,7 +295,10 @@ def run(
                 _install_split(adata, cluster_key, mask, part, str(record["cluster"]))
                 children.append({"parent": str(record["cluster"]), "records": child_records})
             note["detail"] = f"{len(children)} clusters"
-    by_parent = {str(item["parent"]): item["records"] for item in children}
+    by_parent: dict[str, list[dict[str, Any]]] = {
+        str(item["parent"]): item["records"]  # type: ignore[misc]
+        for item in children
+    }
     resolved = _resolved_labels(adata, cluster_key, records, by_parent)
     with _timed("run  Wilcoxon"):
         _apply_votes(adata, cluster_key, records, by_parent, kept, resolved, species, tissue)
@@ -311,7 +317,7 @@ def run(
             resolved,
             arbitration,
             species=species or "",
-            tissue=tissue or "",
+            tissue=tissue_text(tissue),
             stage=stage,
             source=source,
             donor=_one_donor(adata, donor),
@@ -370,7 +376,7 @@ def run(
         hypotheses=[*kept, *added_hypotheses],
     )
     _apply_neighbor_titles(adata, cluster_key, records, resolved, species, dag, label_map)
-    _fill_blank_labels_by_umap(adata, cluster_key, records, resolved, species, dag, label_map)
+    _hint_blank_labels_by_knn(adata, cluster_key, records, resolved)
     if subcluster and models is not None:
         with _timed("run  split disagreements") as note:
             before = len(children)
@@ -392,6 +398,64 @@ def run(
                 arbitration=arbitration,
             )
             note["detail"] = f"{len(children) - before} clusters"
+    if (
+        models is not None
+        and model_clusters is None
+        and children
+        and SUBCLUSTER_KEY in adata.obs.columns
+    ):
+        active_parents = {
+            str(record["cluster"]): record
+            for record in records
+            if not record.get("written_label") and str(record["cluster"]) in by_parent
+        }
+        active_children = [child for parent_id in active_parents for child in by_parent[parent_id]]
+        if active_children:
+            with _timed("run  subcluster models") as note:
+                child_resolved: dict[str, dict[str, str]] = {}
+                child_arbitration: list[str] = []
+                added_hypotheses.extend(
+                    _run_models(
+                        adata,
+                        SUBCLUSTER_KEY,
+                        models,
+                        active_children,
+                        kept,
+                        pool,
+                        child_resolved,
+                        child_arbitration,
+                        species=species or "",
+                        tissue=tissue_text(tissue),
+                        stage=stage,
+                        source=source,
+                        donor=_one_donor(adata, donor),
+                        model_clusters=None,
+                        min_margin=min_margin,
+                        ranker=ranker,
+                        conformal_q=conformal_q,
+                    )
+                )
+                for parent_id, parent_record in active_parents.items():
+                    parent_children = by_parent[parent_id]
+                    child_map = {
+                        str(child["cluster"]): str(child["written_label"])
+                        for child in parent_children
+                        if child.get("written_label")
+                    }
+                    if child_map and (
+                        len(child_map) == len(parent_children) or len(set(child_map.values())) >= 2
+                    ):
+                        resolved[parent_id] = child_map
+                        parent_record["written_label"] = None
+                        parent_record["hint"] = None
+                        parent_record["arbitration"] = False
+                        parent_record["final_status"] = "named"
+                        parent_record["final_reason"] = "subcluster_labels"
+                        while parent_id in arbitration:
+                            arbitration.remove(parent_id)
+                    else:
+                        resolved.pop(parent_id, None)
+                note["detail"] = f"{len(active_children)} subclusters"
     _attach_queries(adata, cluster_key, records, [*kept, *added_hypotheses], species, tissue)
     labels = _assign_labels(adata, cluster_key, resolved)
     written = bool(labels.notna().any())

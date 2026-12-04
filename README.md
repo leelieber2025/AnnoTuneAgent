@@ -24,7 +24,7 @@ the check result, and the reason.
 ## What is fine-tuned
 
 The current name model is one Q6_K GGUF,
-`Qwen3.5-4B-annotune-v9k-name.Q6_K.gguf`. It is loaded with `-m` and no
+`Qwen3.5-4B-annotune-v10.1-name.Q6_K.gguf`. It is loaded with `-m` and no
 LoRA. If that server was started with `--api-key`, set `ANNOTUNE_API_KEY`.
 The same value is sent as a bearer token.
 
@@ -33,15 +33,23 @@ The same value is sent as a bearer token.
 | **name** | Choose a cell-type name from the marker dictionary | Cluster marker evidence and `dictionary_hits` | A name copied from `dictionary_hits` |
 | **check** | A fixed rule, not a model | The proposed name and each candidate's marker measurements | Keep the name, replace it with the one supported candidate, or drop it |
 
-The name model is trained to **copy** a name from `dictionary_hits`, not to
-free-write one. A positive marker supports a type when its log fold change is
-above 0.5 and it is detected in at least 25% of the cluster. A negative
-marker blocks a type only when it is that common and its log fold change is
-at least 1. The proposal stays when at least two markers support it and none
-block it. It is replaced only when it is not supported and exactly one other
-candidate is. Otherwise it is dropped, and the marker score can still name
-the cluster. A name with no marker that passes expression and specificity
-validation is flagged (`no_marker_passed`) instead of being trusted silently.
+The name model is trained to **copy** a name from `dictionary_hits` or reply
+`escalate`, not to free-write a name. Each cluster prompt carries top Wilcoxon
+genes with `logfc`, `pct_in`, and `pct_out`, plus per-candidate positive hits
+(`pos_hit`), low-detection specific markers (`low_pos`), background-filtered
+absent markers (`absent_pos`), and stratified negatives (`neg_high`,
+`neg_low`). A regular positive marker supports a type when its log fold change
+is above 0.5 and it is detected in at least 25% of the cluster. A negative
+marker fires when `pct_in >= 0.25`, `logfc >= 1`, and `pct_in - pct_out >= 0.05`
+(filtering ambient RNA); moderate negatives with at least two supported positive
+markers defer to the model with a `negative ...` hint, while severe negatives
+(`pct_in >= 0.50` and `logfc >= 2.0`) still veto. Explicit model abstentions
+(`escalate`) are respected instead of letting rules force a fallback label,
+unless one unique program-specific specialized type is supported alongside
+non-specific broad co-expression. Unlabeled clusters receive a read-only high-
+dimensional kNN neighbor hint rather than hard label copying from 2D UMAP. A
+name with no marker that passes expression and specificity validation is
+flagged (`no_marker_passed`) instead of being trusted silently.
 
 The weights are on the Hugging Face Hub:
 [lieberlee/annotune-qwen3.5-4b-gguf](https://huggingface.co/lieberlee/annotune-qwen3.5-4b-gguf)
@@ -153,7 +161,8 @@ cells. Scores are operational, not probabilities.
 
 The built-in table is `markers.tsv`: human and mouse, each with a
 tissue-agnostic core and organ pages. Tissue rows stay hidden until `tissue`
-matches. Symbols are not translated across species. `evaluate` compares
+names their page. `tissue=["bone", "muscle"]` adds both pages. Symbols are
+not translated across species. `evaluate` compares
 records with a per-cell author label: the reference for a cluster is the
 majority label, a tied majority is left unmatched, and a parent name counts
 as a coarse match.
@@ -175,12 +184,12 @@ The tokenizer is installed with the package. See
 
 ## Status
 
-**0.1.10 (Alpha).** Import as `import annotuneagent as ata`.
+**0.2.0 (Beta).** Import as `import annotuneagent as ata`.
 
 ## Citation
 
 For the software record, cite the [Zenodo DOI](https://doi.org/10.5281/zenodo.24092828).
-Pin the package version used in the analysis, for example `annotuneagent==0.1.10`.
+Pin the package version used in the analysis, for example `annotuneagent==0.2.0`.
 
 ## License
 

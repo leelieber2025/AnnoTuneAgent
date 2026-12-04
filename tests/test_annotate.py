@@ -194,7 +194,7 @@ def test_absent_identity_gene_dilutes_shared_markers():
     assert scored.score == pytest.approx(5 / 3)
 
 
-def test_one_negative_gene_is_half_a_positive():
+def test_one_negative_gene_is_a_quarter_of_a_positive():
     from annotuneagent.arbitrate import score_hypothesis
     from annotuneagent.evidence import GeneEvidence
 
@@ -228,9 +228,9 @@ def test_one_negative_gene_is_half_a_positive():
         [gene("Cd209a", 2.0, "negative")],
     )
     # The 4.0 fold change is capped at 3. Mean of 3, 3, 3, 3, 2 is 2.8.
-    # The opposing gene subtracts half of 2/5.
-    assert scored.score == pytest.approx(2.6)
-    assert scored.penalty == pytest.approx(0.2)
+    # The opposing gene subtracts a quarter of 2/5.
+    assert scored.score == pytest.approx(2.7)
+    assert scored.penalty == pytest.approx(0.1)
 
 
 def test_t_cell_descendant_without_a_receptor_loses_to_monocyte():

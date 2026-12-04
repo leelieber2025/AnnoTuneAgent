@@ -2,6 +2,32 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.2.0] - 2026-12-04
+
+### Added
+
+- New `v10.1` name model (`Qwen3.5-4B-annotune-v10.1-name.Q6_K.gguf`), trained on 6,828 clusters across 180 datasets and 283 cell types.
+- `v10.1` name prompt (`maxlen=3072`, compact JSON) with `pct_in`/`pct_out`, `low_pos`, `absent_pos`, `unmeasured_pos`, `neg_high`, and `neg_low`.
+- Multi-page `tissue` input (e.g. `["bone", "muscle"]` or `"bone, muscle"`).
+- Support markers `Bglap2` and `Pth1r` for mouse bone `osteoblast`, and add `immature neutrophil` (`bone` page, `CL:0000582`).
+
+### Changed
+
+- Settlement now trusts model proposals with verified support and respects explicit `escalate` abstentions, with rules acting as guardrails.
+- `check_proposal` filters ambient negative markers (`pct_in - pct_out >= 0.05`) and counts `low_pos` toward `proposal_support`.
+- Lower rule negative-marker score weight from `0.5` to `0.25`, and restrict rule veto on model proposals to severe negatives (`pct_in >= 0.50`, `logfc >= 2.0`) or fewer than two positive markers.
+- Score initial subclusters against all cells, run the `v10.1` model on kept subclusters, and write labeled subclusters when multiple types resolve even if some sibling subclusters remain unlabeled.
+- Expand `cytotoxic_mixture` to catch partial T+NK mixtures (e.g. ~60% T + ~40% NK) without flagging high-CD3 cytotoxic T cells.
+- Replace 2D UMAP hard label copying on blank clusters with read-only high-dimensional kNN neighbor hints.
+- Upgrade package status from Alpha to Beta.
+
+### Fixed
+
+- Replace `MZB1` with `TNFRSF17` in human `plasmacytoid dendritic cell` negative markers, and remove `CTSK`/`Ctsk` from `osteoblast` negative markers.
+- Fix `<40`-cell unanimous check that still referenced the removed `ml` endpoint.
+- Skip `eligible is False` candidates in `_detected_programs` and `_marker_judgment`.
+- Prevent `ribosomal genes only` removal on clusters with a detected dictionary program.
+
 ## [0.1.10] - 2026-12-02
 
 ### Changed

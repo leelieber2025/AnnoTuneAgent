@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import csv
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -95,16 +96,63 @@ def load_entries() -> list[MarkerEntry]:
 _ENTRIES = load_entries()
 
 
-def _available(species: str, tissue: str | None) -> list[MarkerEntry]:
+def _page_list(tissue: str | Sequence[str] | None) -> tuple[str, ...] | None:
+    """Pages named by ``tissue``. ``None`` means the core dictionary only."""
+    if tissue is None or tissue == "":
+        return None
+    if isinstance(tissue, str):
+        raw: Sequence[str] = (tissue,)
+    else:
+        raw = tissue
+    pages: list[str] = []
+    for item in raw:
+        if not isinstance(item, str):
+            raise TypeError(f"tissue must be a string or strings, got {type(item).__name__}")
+        pages.extend(part.strip() for part in item.split(",") if part.strip())
+    if not pages:
+        raise ValueError("tissue is empty")
+    ordered: list[str] = []
+    for page in pages:
+        if page not in ordered:
+            ordered.append(page)
+    return tuple(ordered)
+
+
+def normalize_tissue(
+    tissue: str | Sequence[str] | None,
+    species: str | None = None,
+) -> str | list[str] | None:
+    """One page stays a string. Several pages become a list, in the given order."""
+    pages = _page_list(tissue)
+    if pages is None:
+        return None
+    if species is not None:
+        known = set(tissue_pages(species))
+        unknown = [page for page in pages if page not in known]
+        if unknown:
+            raise ValueError(
+                f"unknown {species} tissue {unknown[0]!r}; choose from tissue_pages({species!r})"
+            )
+    if len(pages) == 1:
+        return pages[0]
+    return list(pages)
+
+
+def tissue_text(tissue: str | Sequence[str] | None) -> str:
+    """Pages as one phrase, such as ``bone, muscle``."""
+    pages = _page_list(tissue)
+    if not pages:
+        return ""
+    return ", ".join(pages)
+
+
+def _available(species: str, tissue: str | Sequence[str] | None) -> list[MarkerEntry]:
     _check_species(species)
-    if tissue is not None and tissue not in tissue_pages(species):
-        raise ValueError(
-            f"unknown {species} tissue {tissue!r}; choose from tissue_pages({species!r})"
-        )
+    pages = set(_page_list(normalize_tissue(tissue, species)) or ())
     return [
         entry
         for entry in _ENTRIES
-        if entry.species == species and (entry.scope == "any" or entry.scope == tissue)
+        if entry.species == species and (entry.scope == "any" or entry.scope in pages)
     ]
 
 
@@ -116,8 +164,7 @@ def _check_species(species: str) -> None:
 def tissue_pages(species: str | None = None) -> list[str]:
     """Tissue pages that can be added to the core dictionary.
 
-    The caller chooses one page and passes it as ``tissue``. Pages are listed
-    in table order.
+    Pass one page, or several, as ``tissue``. Pages are listed in table order.
     """
     if species is not None:
         _check_species(species)
@@ -134,7 +181,7 @@ def tissue_pages(species: str | None = None) -> list[str]:
 def suggest_tissues(author: str, species: str | None = None) -> list[str]:
     """Pages consistent with an author tissue phrase.
 
-    The caller chooses one and passes it to ``run``. An unmatched phrase
+    The caller chooses one or more and passes them to ``run``. An unmatched phrase
     returns every page. Dorsal root ganglion returns the ``drg`` page.
     Tongue returns the skin page. Large intestine matches the intestine page.
     """
@@ -153,17 +200,17 @@ def suggest_tissues(author: str, species: str | None = None) -> list[str]:
     return [page for page in pages if page in set(hits)]
 
 
-def marker_names(species: str, tissue: str | None = None) -> list[str]:
-    """Types that can be scored for this species and optional tissue."""
+def marker_names(species: str, tissue: str | Sequence[str] | None = None) -> list[str]:
+    """Types that can be scored for this species and optional tissue pages."""
     return [entry.cell_type for entry in _available(species, tissue)]
 
 
 def hypotheses_from_names(
     names: list[str],
     species: str,
-    tissue: str | None = None,
+    tissue: str | Sequence[str] | None = None,
 ) -> list[Hypothesis]:
-    """Look up hypotheses. Tissue rows are visible only when ``tissue`` matches."""
+    """Look up hypotheses. A tissue row is visible when its page is selected."""
     by_name = {entry.cell_type: entry for entry in _available(species, tissue)}
     missing = [name for name in names if name not in by_name]
     if missing:
@@ -205,13 +252,14 @@ def _tcr_requirement(species: str, name: str) -> tuple[str, ...]:
     return ()
 
 
-def _explain_missing(name: str, species: str, tissue: str | None) -> str:
+def _explain_missing(name: str, species: str, tissue: str | Sequence[str] | None) -> str:
     other = [
         entry
         for entry in _ENTRIES
         if entry.cell_type == name and entry.species == species and entry.scope != "any"
     ]
-    if other and tissue != other[0].scope:
+    selected = set(_page_list(tissue) or ())
+    if other and other[0].scope not in selected:
         return f"{name!r} is a {species} {other[0].scope} type; pass tissue={other[0].scope!r}"
     known = ", ".join(marker_names(species, tissue))
     return f"unknown cell type {name!r} for {species}. Known names: {known}"
@@ -221,7 +269,7 @@ def parents_for(
     names: list[str] | None = None,
     *,
     species: str,
-    tissue: str | None = None,
+    tissue: str | Sequence[str] | None = None,
 ) -> dict[str, str]:
     """Map a type to its parent when the selected rows define one."""
     chosen = marker_names(species, tissue) if names is None else names

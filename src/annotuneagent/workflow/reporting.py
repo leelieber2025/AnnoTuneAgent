@@ -14,6 +14,7 @@ from anndata import AnnData
 
 from ..decide import wilcoxon_order
 from ..hypotheses import Hypothesis
+from ..markers import tissue_text
 from ..prepare import format_doublets
 from .rules import (
     _detected_programs,
@@ -105,7 +106,7 @@ def _record_query(
         adata,
         cluster,
         species=species or "",
-        tissue=tissue or "",
+        tissue=tissue_text(tissue),
         cells=cells,
         programs=programs,
         by_name=by_name,

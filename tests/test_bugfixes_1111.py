@@ -305,8 +305,12 @@ _HYPOTHESES = [
 
 
 def _ask_models():
+    def _pick(payload):
+        hits = payload.get("dictionary_hits") or []
+        return Decision("retest", (hits[0]["name"],)) if hits else Decision("escalate")
+
     return ata.ModelChain(
-        name=ata.TaskEndpoint(ask=lambda payload: Decision("escalate")),
+        name=ata.TaskEndpoint(ask=_pick),
     )
 
 
@@ -373,7 +377,10 @@ def test_write_h5ad_keeps_the_prepare_report(tmp_path: Path):
 
     adata = _three_clusters()
     adata.uns["annotune_prep"] = {"qc": {"batches": [{"batch": "all", "rules": [{"n": 1}]}]}}
-    with pytest.raises((TypeError, ValueError, OSError)):
+    with (
+        ad.settings.override(allow_write_nullable_strings=True),
+        pytest.raises((TypeError, ValueError, OSError)),
+    ):
         adata.copy().write_h5ad(tmp_path / "plain.h5ad")
     from annotuneagent.prepare import write_h5ad
 

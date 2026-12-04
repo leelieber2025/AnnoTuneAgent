@@ -77,9 +77,9 @@ def local_models(
 
     return ModelChain(
         name=TaskEndpoint(
-            adapter=str(root / "lora" / "name/annotune-v9h-name-checkpoint-412.lora.f16.gguf"),
+            adapter=str(root / "lora" / "name/annotune-v10.1-name.lora.f16.gguf"),
             base=base,
-            maxlen=2048,
+            maxlen=3072,
             tokenizer=tokenizer,
             server=chosen,
         ),
@@ -354,7 +354,7 @@ def _run_models(
 def _task_maxlen(endpoint: TaskEndpoint, _task: str = "name") -> int:
     if endpoint.maxlen is not None:
         return endpoint.maxlen
-    return 2048
+    return 3072
 
 
 def _invoke(endpoint: TaskEndpoint, payload: dict, fetch, parse, system: str, task: str):

@@ -12,9 +12,9 @@ from .hypotheses import Hypothesis
 
 # Score gap below this refuses a hard label.
 DEFAULT_MIN_MARGIN = 0.15
-# One opposing gene weighs half of one positive gene. Negatives are a reference.
+# One opposing gene weighs a quarter of one positive gene. Negatives are a reference.
 # A fired negative still refuses a hard marker label; this weight only changes rank.
-NEGATIVE_REFERENCE_WEIGHT = 0.5
+NEGATIVE_REFERENCE_WEIGHT = 0.25
 # One very large fold change does not outrank a broader panel. The cap was the
 # best marker ranking on the high-error train files.
 LOGFC_CAP = 3.0
@@ -64,7 +64,7 @@ def score_hypothesis(
         if value > 0
     ]
     # Positives are the score. A fired negative subtracts ``negative_weight``
-    # of one positive gene's share. The default weight is one half.
+    # of one positive gene's share. The default weight is one quarter.
     weight = NEGATIVE_REFERENCE_WEIGHT if negative_weight is None else negative_weight
     penalty = weight * float(sum(fired) / len(parts)) if fired and parts else float(sum(fired))
     # None means this name has no required gene. An empty list means the

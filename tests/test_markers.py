@@ -20,6 +20,16 @@ def test_tissue_adds_only_that_page():
     assert "hepatocyte" not in lung
 
 
+def test_several_tissues_add_each_page():
+    both = marker_names("human", ["bone", "muscle"])
+    assert "osteoblast" in both
+    assert "skeletal muscle fiber" in both
+    assert "hepatocyte" not in both
+    assert "T cell" in both
+    assert marker_names("human", "bone, muscle") == both
+    assert "skeletal muscle fiber" not in marker_names("human", "bone")
+
+
 def test_cd4_is_support_and_platelet_rejects_lysozyme():
     human = hypotheses_from_names(["CD4-positive, alpha-beta T cell"], "human")[0]
     mouse = hypotheses_from_names(["CD4-positive, alpha-beta T cell"], "mouse")[0]

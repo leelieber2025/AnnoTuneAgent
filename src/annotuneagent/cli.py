@@ -17,7 +17,14 @@ import scanpy as sc
 from .evaluate import evaluate
 from .hypotheses import Hypothesis
 from .local_lora import packaged_tokenizer
-from .markers import hypotheses_from_names, marker_names, parents_for, suggest_tissues, tissue_pages
+from .markers import (
+    hypotheses_from_names,
+    marker_names,
+    normalize_tissue,
+    parents_for,
+    suggest_tissues,
+    tissue_pages,
+)
 from .prepare import install_hint, prepare, write_h5ad
 from .workflow import ModelChain, TaskEndpoint, dictionary_hypotheses, run
 
@@ -44,7 +51,7 @@ def _models(args, parser) -> ModelChain | None:
         return None
     if args.base and not any(specified):
         return ModelChain(
-            name=_endpoint(None, None, args.base, 2048, packaged_tokenizer(), args.server),
+            name=_endpoint(None, None, args.base, 3072, packaged_tokenizer(), args.server),
         )
     if args.name_adapter:
         if args.name_url:
@@ -56,7 +63,7 @@ def _models(args, parser) -> ModelChain | None:
             args.name_url,
             args.name_adapter,
             args.base or "",
-            2048,
+            3072,
             packaged_tokenizer(),
             args.server,
         ),
@@ -215,7 +222,11 @@ def main(argv: list[str] | None = None) -> int:
         choices=["human", "mouse"],
         help="human or mouse; required for --prepare, --tissue, and --types",
     )
-    parser.add_argument("--tissue", help="adds that tissue page to the core dictionary")
+    parser.add_argument(
+        "--tissue",
+        action="append",
+        help="tissue page added to the core dictionary; repeat or separate pages with commas",
+    )
     parser.add_argument(
         "--list-tissues",
         action="store_true",
@@ -223,7 +234,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--author-tissue",
-        help="author tissue phrase, such as DRG; choose one printed page with --tissue",
+        help="author tissue phrase, such as DRG; pass the printed pages with --tissue",
     )
     parser.add_argument("--label-key", help="author labels in obs, used only for evaluation")
     parser.add_argument("--min-margin", type=float, default=None)
@@ -251,11 +262,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.tissue is not None:
         if args.species is None:
             parser.error("--tissue requires --species")
-        if args.tissue not in tissue_pages(args.species):
-            parser.error(
-                f"unknown {args.species} tissue {args.tissue!r}; "
-                f"choose one from --list-tissues --species {args.species}"
-            )
+        try:
+            args.tissue = normalize_tissue(args.tissue, args.species)
+        except ValueError as exc:
+            parser.error(str(exc))
     if not args.prepare:
         prepare_options = [
             name
@@ -283,14 +293,16 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--raw requires --denoise")
     if args.author_tissue and args.tissue is None:
         pages = suggest_tissues(args.author_tissue, args.species)
-        parser.error("choose one tissue page with --tissue: " + ", ".join(pages))
+        parser.error("choose tissue pages with --tissue: " + ", ".join(pages))
     if args.author_tissue and args.tissue is not None:
         pages = suggest_tissues(args.author_tissue, args.species)
         full = tissue_pages(args.species)
-        if pages != full and args.tissue not in pages:
+        chosen = [args.tissue] if isinstance(args.tissue, str) else list(args.tissue)
+        outside = [page for page in chosen if page not in pages]
+        if pages != full and outside:
             print(
                 f"author source {args.author_tissue!r} matches {', '.join(pages)}; "
-                f"this run uses --tissue {args.tissue!r}",
+                f"this run uses --tissue {', '.join(chosen)}",
                 file=sys.stderr,
             )
 

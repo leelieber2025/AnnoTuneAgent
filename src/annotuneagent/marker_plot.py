@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -14,7 +15,7 @@ from anndata import AnnData
 from scipy import sparse
 
 from .evidence import measure_gene
-from .markers import load_entries
+from .markers import _page_list, load_entries
 
 MIN_PCT_IN = 0.25
 MIN_LOGFC = 0.5
@@ -23,7 +24,10 @@ MAX_MARKERS_PER_TYPE = 4
 
 
 def select_marker_panels(
-    adata: AnnData, label_key: str, species: str | None, tissue: str | None
+    adata: AnnData,
+    label_key: str,
+    species: str | None,
+    tissue: str | Sequence[str] | None,
 ) -> tuple[dict[str, list[str]], dict[str, list[dict[str, object]]], dict[str, str]]:
     """Keep cited positive and support markers that are expressed and enriched.
 
@@ -39,11 +43,12 @@ def select_marker_panels(
     panels: dict[str, list[str]] = {}
     checks: dict[str, list[dict[str, object]]] = {}
     status: dict[str, str] = {}
+    pages = set(_page_list(tissue) or ())
     entries = {
         entry.cell_type: entry
         for entry in load_entries()
         if species == entry.species
-        and (entry.scope == "any" or entry.scope == tissue)
+        and (entry.scope == "any" or entry.scope in pages)
         and "lit=PMID:" in entry.evidence
     }
     observed = set(map(str, adata.var_names))

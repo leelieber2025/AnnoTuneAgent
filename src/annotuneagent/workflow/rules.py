@@ -158,6 +158,7 @@ def settle_cluster(
         dag=dag,
         label_map=label_map,
         check=check,
+        failed=failed,
     )
     notes_extra: list[str] = []
     parent = _t_cell_if_both_arms(
@@ -187,7 +188,14 @@ def settle_cluster(
         and cells < MIN_SUBCLUSTER_CELLS
         and _mixed_programs(ranking, species, dag, label_map)
     )
-    unanimous = bool(marker and name and ml_name and marker == name == ml_name)
+    if ml is not None:
+        unanimous = bool(marker and name and ml_name and marker == name == ml_name)
+    else:
+        unanimous = bool(
+            marker
+            and name
+            and (marker == name or _same_lineage(marker, name, species, dag, label_map))
+        )
     if mixed and not unanimous:
         label = None
     model_failed = failed or (ml is not None and ml.status == "failed")
@@ -241,6 +249,21 @@ def settle_cluster(
     }
     if check is not None and check.get("name") and check.get("action") in {"agree", "replace"}:
         settled["check_name"] = str(check["name"])
+    elif (
+        check is not None
+        and name
+        and int(check.get("proposal_support") or 0) >= 1  # type: ignore[call-overload]
+        and (
+            str(check.get("reason") or "") != "conflict"
+            or (
+                check.get("severe_negative") is False
+                and int(check.get("proposal_support") or 0) >= 2  # type: ignore[call-overload]
+            )
+        )
+    ):
+        # Preserve a v10.1 model call that has verified marker support (incl. low_pos)
+        # even when sparse/snRNA detection falls below the 50% majority panel cut.
+        settled["check_name"] = str(name)
     if marker:
         settled["marker_name"] = marker
     _guard_written_label(settled, species=species, dag=dag, label_map=label_map)
@@ -263,20 +286,101 @@ def _choose_label(
     dag,
     label_map,
     check: dict[str, object] | None = None,
+    failed: bool = False,
 ) -> tuple[str | None, list[str], bool]:
     close = ranking is not None and len(ranking) >= 2 and margin is not None and margin < min_margin
-    if check is not None and check.get("action") in {"agree", "replace"} and check.get("name"):
-        chosen = str(check["name"])
-        marker_name = spoken.get("marker")
-        specific = _marker_past_broad_type(chosen, marker_name, ranking, species, dag, label_map)
-        if specific:
-            return specific, [], close
-        off = _marker_when_agreed_program_is_off(
-            chosen, marker_name, ranking, species, dag, label_map
-        )
-        return off or chosen, [], close
     if check is not None:
-        spoken = {"marker": spoken.get("marker"), "name": None, "ml": None}
+        model_name = spoken.get("name")
+        marker_name = spoken.get("marker")
+        action = str(check.get("action") or "")
+        reason = str(check.get("reason") or "")
+        prop_support = int(check.get("proposal_support") or 0)  # type: ignore[call-overload]
+
+        # When the v10 model explicitly abstained (not a transport/parse failure),
+        # respect the abstention instead of letting rules force a fallback label,
+        # unless ranking shows one unique program-specific specialized type while
+        # all other clean candidates are non-specific broad types (e.g. osteoblast
+        # co-expressing fibroblast collagens).
+        if model_name is None:
+            if not failed:
+                specific_only = _unique_specific_over_broad(ranking, check, species, dag, label_map)
+                if specific_only:
+                    return specific_only, [], close
+                return None, [], close
+            spoken = {"marker": marker_name, "name": None, "ml": None}
+        else:
+            # Hard guardrail: a severe blocking negative marker (pct_in >= 0.50 & logfc >= 2.0)
+            # or a negative conflict with <2 positive markers vetoes the proposal.
+            # When v10.1 already saw a moderate negative marker and still proposed a type with
+            # >=2 positive markers, trust the model and surface the negative marker as a note.
+            if reason == "conflict":
+                severe_neg = check.get("severe_negative", True)
+                if (
+                    severe_neg is False
+                    and prop_support >= 2
+                    and (ontology_names is None or model_name in ontology_names)
+                ):
+                    raw_negs = check.get("negative_genes")
+                    neg_list = (
+                        [str(g) for g in raw_negs] if isinstance(raw_negs, (list, tuple)) else []
+                    )
+                    note = [f"negative {', '.join(neg_list)}"] if neg_list else ["negative marker"]
+                    return model_name, note, close
+                if (
+                    marker_name
+                    and marker_name != model_name
+                    and _same_lineage(model_name, marker_name, species, dag, label_map)
+                ):
+                    return marker_name, [f"name {model_name}"], close
+                if (
+                    marker_name
+                    and _t_cell_if_both_arms(
+                        marker_name, spoken, ranking, margin, min_margin, species, dag, label_map
+                    )
+                    == "T cell"
+                ):
+                    return marker_name, [], close
+                return None, [f"name {model_name}"], close
+
+            # High-confidence agreement: check agreed OR model and marker agree without neg block.
+            if (action == "agree" and check.get("name")) or (
+                marker_name and marker_name == model_name
+            ):
+                chosen = (
+                    str(check["name"]) if (action == "agree" and check.get("name")) else model_name
+                )
+                specific = _marker_past_broad_type(
+                    chosen, marker_name, ranking, species, dag, label_map
+                )
+                if specific:
+                    return specific, [], close
+                off = _marker_when_agreed_program_is_off(
+                    chosen, marker_name, ranking, species, dag, label_map
+                )
+                return off or chosen, [], close
+
+            # Partial marker support (e.g. snRNA / single-marker dropout, no negative block):
+            # trust the v10 model when mapped, and surface any alternative clean candidate.
+            if prop_support >= 1 and (ontology_names is None or model_name in ontology_names):
+                other_notes: list[str] = []
+                if action == "replace" and check.get("name") and str(check["name"]) != model_name:
+                    other_notes.append(f"check {check['name']}")
+                return model_name, other_notes, close
+
+            # Zero supporting markers for the proposed name: fall back to check's clean replacement
+            # if there is uniquely one, otherwise escalate.
+            if action == "replace" and check.get("name"):
+                chosen = str(check["name"])
+                specific = _marker_past_broad_type(
+                    chosen, marker_name, ranking, species, dag, label_map
+                )
+                if specific:
+                    return specific, [], close
+                off = _marker_when_agreed_program_is_off(
+                    chosen, marker_name, ranking, species, dag, label_map
+                )
+                return off or chosen, [], close
+            return None, [], close
     items: list[tuple[str, str]] = [
         (key, str(spoken[key])) for key in ("marker", "name", "ml") if spoken[key]
     ]
@@ -340,6 +444,45 @@ def _choose_label(
 
 # Parents that share genes with more specific types on other lineages.
 _BROAD_TYPES = frozenset({"fibroblast", "smooth muscle cell", "macrophage", "monocyte"})
+
+
+def _unique_specific_over_broad(
+    ranking: list[dict] | None,
+    check: dict[str, object],
+    species: str | None,
+    dag,
+    label_map,
+) -> str | None:
+    """Return the sole program-specific non-broad clean candidate when all other clean candidates are non-specific.
+
+    Covers two cases where a cautious model abstains on a clear specialized cluster:
+    1) A single clean program-specific type (e.g. endothelial cell).
+    2) One program-specific specialized type (e.g. osteoblast) alongside non-specific
+       stromal/broad co-expression (e.g. fibroblast or myofibroblast collagens).
+    True multi-lineage mixtures have either 0 or >=2 program-specific types and stay escalated.
+    """
+    del species, dag, label_map
+    if not ranking:
+        return None
+    also_clean = check.get("also_clean")
+    clean_names = [str(n) for n in also_clean] if isinstance(also_clean, (list, tuple)) else []
+    if check.get("name") and str(check["name"]) not in clean_names:
+        clean_names.append(str(check["name"]))
+    if not clean_names:
+        return None
+    by_name = {str(row.get("name")): row for row in ranking if row.get("eligible") is not False}
+    specific_non_broad = [
+        n
+        for n in clean_names
+        if n not in _BROAD_TYPES and (by_name.get(n) or {}).get("program_specific") is True
+    ]
+    if len(specific_non_broad) != 1:
+        return None
+    winner = specific_non_broad[0]
+    others = [n for n in clean_names if n != winner]
+    if all((by_name.get(n) or {}).get("program_specific") is not True for n in others):
+        return winner
+    return None
 
 
 def _marker_past_broad_type(label, marker, ranking, species, dag, label_map) -> str | None:
@@ -488,6 +631,9 @@ def _keep_named_child(names, spoken, ranking, species, dag, label_map) -> str | 
     return None
 
 
+_NK_SPECIFIC_MARKERS = frozenset({"Ncr1", "Klrb1c", "KLRF1", "NCAM1"})
+
+
 def cytotoxic_mixture(ranking: list[dict] | None) -> bool:
     """NK and T are each enriched against the other cells in this cluster.
 
@@ -495,18 +641,37 @@ def cytotoxic_mixture(ranking: list[dict] | None) -> bool:
     dominate the sample. A title is withheld so the cluster can be split.
     A top-ranked mature NK T cell whose own panel is specific is that cell
     type, so the same two programs do not block it.
+
+    Also catches partial T+NK mixtures (e.g. 60% T + 40% NK) where one
+    program is ``program_specific`` with presence below 75% and the other
+    has at least two enriched lead markers.
     """
     rows = [row for row in ranking or [] if row.get("name")]
     if rows:
         top = rows[0]
         if str(top.get("name")) == "mature NK T cell" and top.get("program_specific"):
             return False
-    flags = {
-        str(row.get("name")): bool(row.get("program_specific"))
-        for row in ranking or []
-        if row.get("name")
-    }
-    return bool(flags.get("NK cell") and flags.get("T cell"))
+    by_name = {str(row.get("name")): row for row in rows}
+    nk = by_name.get("NK cell")
+    tcell = by_name.get("T cell")
+    if nk is None or tcell is None:
+        return False
+    if nk.get("program_specific") and tcell.get("program_specific"):
+        return True
+    nk_lead = [str(g) for g in (nk.get("lead_genes") or ())]
+    t_lead = [str(g) for g in (tcell.get("lead_genes") or ())]
+    nk_pres = float(nk.get("presence") or 0.0)
+    t_pres = float(tcell.get("presence") or 0.0)
+    if (
+        tcell.get("program_specific")
+        and t_pres < 0.75
+        and len(nk_lead) >= 2
+        and (nk_pres >= 0.30 or any(g in _NK_SPECIFIC_MARKERS for g in nk_lead))
+    ):
+        return True
+    if nk.get("program_specific") and nk_pres < 0.75 and len(t_lead) >= 2 and t_pres >= 0.25:
+        return True
+    return False
 
 
 def _components(
@@ -654,7 +819,7 @@ def _detected_programs(ranking, species, dag, label_map) -> list[tuple[str, floa
     seen: set[str] = set()
     for row in ranking or []:
         name = row.get("name")
-        if not name or not row.get("program_on") or name in seen:
+        if row.get("eligible") is False or not name or not row.get("program_on") or name in seen:
             continue
         entry = label_map.lookup(str(name), species, formal=False)
         if entry is None or not entry.cl_id:
@@ -862,7 +1027,9 @@ def _sync_guard(record: dict, resolved: dict, *, species=None, dag=None, label_m
 def _marker_judgment(record: dict) -> str | None:
     """One line for a subcluster: the written name, or the programs that are on."""
     ranked = [
-        row for row in record.get("ranking") or [] if _row_support(row) in {"specific", "detected"}
+        row
+        for row in record.get("ranking") or []
+        if row.get("eligible") is not False and _row_support(row) in {"specific", "detected"}
     ]
     ranked.sort(key=lambda row: _row_support(row) != "specific")
     bits = [f"{row.get('name')} {_row_support(row)}" for row in ranked[:4]]

@@ -25,16 +25,28 @@ from scipy import sparse
 from .evidence import NEGATIVE_PRESENT_PCT
 from .hypotheses import Hypothesis
 
+SCHEMA_VERSION = "v10.1"
+
 # Each task has its own prompt.
 SYSTEM_NAME = (
-    "You name one cell cluster. dictionary_hits is not in rank order. "
-    "negative lists genes that type should not express when they are high in this cluster. "
-    "Reply with JSON only. "
-    '{"action": "retest", "names": ["dictionary name"]} '
-    "Name a type only when at least two of its markers are near the top of the gene list "
-    "and its negative list is empty. If two types list the same genes and only one has an empty "
-    "negative list, name that type only when it is the one supported near the top. "
-    "Copy the name from dictionary_hits."
+    "You annotate one single-cell RNA-seq cluster. Reply with JSON only: "
+    '{"action": "retest", "names": ["<exact name from dictionary_hits>"]} '
+    'or {"action": "escalate", "names": []}. '
+    "dictionary_hits is in shuffled order. "
+    "Each gene in top_genes has logfc, pct_in (fraction of cells in cluster), "
+    "and pct_out (fraction in other cells). "
+    "For each candidate in dictionary_hits: "
+    "pos_hit lists enriched positive markers; "
+    "low_pos lists low-detection but specific positive markers (low pct_in, very low pct_out); "
+    "absent_pos lists core positive markers that are expressed elsewhere in this sample "
+    "(pct_out high) yet absent/depleted in this cluster; "
+    "neg_high lists strongly expressed blocking negative markers; "
+    "neg_low lists mildly enriched negative markers. "
+    "Choose the most specific supported type when its positive markers are specific "
+    "and key lineage markers are not absent or blocked. "
+    "If fine-grained markers are absent_pos or ambiguous but a parent type in "
+    "dictionary_hits is clearly supported, choose the parent type. "
+    "If evidence is conflicting, mixed, or insufficient, reply escalate instead of guessing."
 )
 
 SYSTEM_DECIDE = SYSTEM_NAME
@@ -44,13 +56,33 @@ _ACTIONS = frozenset({"adopt_subcluster", "retest", "refuse", "escalate"})
 # A marker counts as support only above this log2 fold change.
 SUPPORT_LOGFC = 0.5
 
-# Wilcoxon genes shown to the name model, in rank order. Marker genes that
-# pass the same enrichment cut and fall outside this head are appended.
+# Low-detection but highly specific positive markers (e.g. CD4, FOXP3, rare TFs).
+LOW_POS_MIN_PCT_IN = 0.08
+LOW_POS_MAX_PCT_OUT = 0.05
+LOW_POS_MIN_LOGFC = 0.5
+LOW_POS_MIN_PCT_DIFF = 0.05
+
+# Background-filtered biological absence thresholds for positive markers.
+ABSENT_MIN_PCT_OUT = 0.15
+ABSENT_MAX_PCT_IN = 0.05
+ABSENT_MAX_LOGFC = -0.5
+
+# Stratified negative marker thresholds.
+NEG_HIGH_PCT_IN = 0.25
+NEG_HIGH_LOGFC = 1.0
+NEG_LOW_PCT_IN = 0.10
+NEG_LOW_LOGFC = 0.3
+NEG_MIN_PCT_DIFF = 0.05
+
+# Wilcoxon genes shown to the name model, in rank order. Marker genes from
+# dictionary_hits that fall outside this head are appended.
 GENE_HEAD = 35
+MAX_HITS = 12
+DEFAULT_NAME_MAXLEN = 3072
 
 # dictionary_hits is shuffled so position is not rank. The seed does not
 # include the input path: a renamed file and the Python API share one order.
-_HIT_ORDER_SEED = "annotune-dictionary-hits"
+_HIT_ORDER_SEED = "annotune-v10-hits"
 
 
 @dataclass(frozen=True)
@@ -278,89 +310,160 @@ def _detection(adata, cluster: str) -> dict[str, float]:
     return {_gene_name(gene): float(frame.loc[gene, cluster]) for gene in frame.index}
 
 
+def _fmt_gene(gene: str, logfc: float, pct_in: float, pct_out: float) -> dict[str, object]:
+    return {
+        "g": gene,
+        "fc": round(float(logfc), 2),
+        "in": round(float(pct_in), 2),
+        "out": round(float(pct_out), 2),
+    }
+
+
 def ranked_payload(
     order: list[tuple[str, float]],
     pct: dict[str, float],
     hypotheses: list[Hypothesis],
     *,
+    pct_out: dict[str, float] | None = None,
+    all_logfc: dict[str, float] | None = None,
     species: str = "",
     tissue: str = "",
+    suspension: str = "",
+    n_cells: int | None = None,
     stage: str = "",
     previous: dict[str, object] | None = None,
     source: str | None = None,
     donor: str | None = None,
     cluster: str | None = None,
 ) -> dict[str, object]:
-    """Action and name user object from a Wilcoxon-ordered gene list."""
-    by_gene = dict(order)
-    genes: list[dict[str, object]] = [
-        {"gene": gene, "logfc": round(change, 1)} for gene, change in order[:GENE_HEAD]
+    """v10 name-model user payload from Wilcoxon-ordered genes and detection rates."""
+    del stage, previous, source
+    by_gene = dict(order) if all_logfc is None else dict(all_logfc)
+    out_map = {} if pct_out is None else pct_out
+
+    top_genes: list[dict[str, object]] = [
+        _fmt_gene(gene, change, pct.get(gene, 0.0), out_map.get(gene, 0.0))
+        for gene, change in order[:GENE_HEAD]
     ]
-    scored: list[tuple[float, str, list[str], Hypothesis]] = []
+
+    scored: list[tuple[float, str, dict[str, object]]] = []
     for item in hypotheses:
-        chosen: list[str] = []
-        total = 0.0
+        pos_hit: list[str] = []
+        low_pos: list[str] = []
+        absent_pos: list[str] = []
+        unmeasured_pos: list[str] = []
+        score = 0.0
+
         for gene in item.positive:
-            value = by_gene.get(gene)
-            # Wilcoxon logFC explodes when a handful of cells carry the gene.
-            # The same detection cut as a negative marker keeps those genes
-            # out of the names the model is allowed to copy.
-            if value is None or value <= SUPPORT_LOGFC:
+            if gene not in by_gene:
+                unmeasured_pos.append(gene)
                 continue
-            if pct.get(gene, 0.0) < NEGATIVE_PRESENT_PCT:
-                continue
-            chosen.append(gene)
-            total += value
-        # Support genes do not change the hit score. They are listed only when
-        # they are enriched, the same cut as a positive gene.
-        if chosen:
+            fc = float(by_gene[gene])
+            pin = float(pct.get(gene, 0.0))
+            pout = float(out_map.get(gene, 0.0))
+            if fc > SUPPORT_LOGFC and pin >= NEGATIVE_PRESENT_PCT:
+                pos_hit.append(gene)
+                score += fc * max(0.0, pin - pout)
+            elif (
+                fc > LOW_POS_MIN_LOGFC
+                and LOW_POS_MIN_PCT_IN <= pin < NEGATIVE_PRESENT_PCT
+                and pout <= LOW_POS_MAX_PCT_OUT
+                and (pin - pout) >= LOW_POS_MIN_PCT_DIFF
+            ):
+                low_pos.append(gene)
+                score += 0.4 * fc * max(0.0, pin - pout)
+            elif pout >= ABSENT_MIN_PCT_OUT and pin <= ABSENT_MAX_PCT_IN and fc <= ABSENT_MAX_LOGFC:
+                absent_pos.append(gene)
+
+        if pos_hit or low_pos:
             for gene in item.support:
-                if gene in chosen:
+                if gene in pos_hit or gene in low_pos or gene not in by_gene:
                     continue
-                value = by_gene.get(gene)
-                if value is None or value <= SUPPORT_LOGFC:
-                    continue
-                if pct.get(gene, 0.0) < NEGATIVE_PRESENT_PCT:
-                    continue
-                chosen.append(gene)
+                fc = float(by_gene[gene])
+                pin = float(pct.get(gene, 0.0))
+                pout = float(out_map.get(gene, 0.0))
+                if fc > SUPPORT_LOGFC and pin >= NEGATIVE_PRESENT_PCT:
+                    pos_hit.append(gene)
+                elif (
+                    fc > LOW_POS_MIN_LOGFC
+                    and LOW_POS_MIN_PCT_IN <= pin < NEGATIVE_PRESENT_PCT
+                    and pout <= LOW_POS_MAX_PCT_OUT
+                    and (pin - pout) >= LOW_POS_MIN_PCT_DIFF
+                ):
+                    low_pos.append(gene)
+
         if item.requires_any and not any(
-            pct.get(gene, 0.0) >= NEGATIVE_PRESENT_PCT for gene in item.requires_any
+            float(pct.get(gene, 0.0)) >= LOW_POS_MIN_PCT_IN for gene in item.requires_any
         ):
             continue
-        if chosen:
-            scored.append((total, item.name, chosen, item))
-    scored.sort(key=lambda row: (-row[0], row[1]))
-    hits = []
-    for _, name, chosen, item in scored[:10]:
-        forbidden = [
-            gene
-            for gene in item.negative
-            if by_gene.get(gene, 0.0) >= 1 and pct.get(gene, 0.0) >= 0.25
-        ]
-        hits.append({"name": name, "genes": chosen, "negative": forbidden})
-    have = {item["gene"] for item in genes}
-    for hit in hits:
-        for gene in [*hit["genes"], *hit["negative"]]:
-            if gene in have or gene not in by_gene:
+
+        if not pos_hit and len(low_pos) < 2:
+            continue
+
+        neg_high: list[str] = []
+        neg_low: list[str] = []
+        for gene in item.negative:
+            if gene not in by_gene:
                 continue
-            genes.append({"gene": gene, "logfc": round(by_gene[gene], 1)})
-            have.add(gene)
-    # ``source`` is accepted so older callers keep working. It is not part of
-    # the seed: training shuffled with the dataset file name, and a copy of
-    # that file would otherwise change the prompt.
-    del source
+            fc = float(by_gene[gene])
+            pin = float(pct.get(gene, 0.0))
+            pout = float(out_map.get(gene, 0.0))
+            pct_diff = pin - pout
+            if pin >= NEG_HIGH_PCT_IN and fc >= NEG_HIGH_LOGFC and pct_diff >= NEG_MIN_PCT_DIFF:
+                neg_high.append(gene)
+            elif pin >= NEG_LOW_PCT_IN and fc >= NEG_LOW_LOGFC and pct_diff >= NEG_MIN_PCT_DIFF:
+                neg_low.append(gene)
+
+        entry: dict[str, object] = {
+            "name": item.name,
+            "pos_hit": pos_hit,
+            "low_pos": low_pos,
+            "n_pos": len(item.positive),
+            "absent_pos": absent_pos,
+            "neg_high": neg_high,
+            "neg_low": neg_low,
+        }
+        if unmeasured_pos:
+            entry["unmeasured_pos"] = unmeasured_pos
+        scored.append((score, item.name, entry))
+
+    scored.sort(key=lambda row: (-row[0], row[1]))
+    hits = [entry for _, _, entry in scored[:MAX_HITS]]
+
+    seen = {str(item["g"]) for item in top_genes}
+    for hit in hits:
+        for field in ("pos_hit", "low_pos", "absent_pos", "neg_high", "neg_low"):
+            genes_list = hit[field]
+            assert isinstance(genes_list, list)
+            for gene in genes_list:
+                if gene in seen or gene not in by_gene:
+                    continue
+                top_genes.append(
+                    _fmt_gene(gene, by_gene[gene], pct.get(gene, 0.0), out_map.get(gene, 0.0))
+                )
+                seen.add(gene)
+
     if cluster is not None:
         random.Random(f"{_HIT_ORDER_SEED}|{donor}|{cluster}").shuffle(hits)
-    payload: dict[str, object] = {
+
+    return {
+        "schema": SCHEMA_VERSION,
         "species": species,
         "tissue": tissue,
-        "stage": stage,
-        "genes": genes,
+        "suspension": suspension,
+        "n_cells": n_cells,
+        "top_genes": top_genes,
         "dictionary_hits": hits,
     }
-    if previous is not None:
-        payload["previous"] = previous
-    return payload
+
+
+def _cluster_suspension(adata, mask) -> str:
+    if "suspension_type" not in adata.obs.columns:
+        return ""
+    values = adata.obs.loc[mask, "suspension_type"].dropna().astype(str)
+    if values.empty:
+        return ""
+    return str(values.value_counts().index[0])
 
 
 def cluster_payload(
@@ -377,27 +480,41 @@ def cluster_payload(
     donor: str | None = None,
     tables: dict[str, list[tuple[str, float]]] | None = None,
 ) -> dict[str, object]:
-    """User message: top genes plus dictionary hits.
-
-    Gene order is the Wilcoxon score order. Marker genes with logfc>0 that
-    fall outside the top 35 are appended. A caller that builds many clusters
-    passes the ``wilcoxon_order`` result as ``tables``, so the matrix is not
-    checked again for every cluster.
-    """
+    """v10 user message: top genes with pct_in/pct_out plus dictionary hits with absent_pos."""
     if tables is None:
         tables = wilcoxon_order(adata, cluster_key)
-    order = tables.get(str(cluster), [])
+    key = str(cluster)
+    order = tables.get(key, [])
+    mask = adata.obs[cluster_key].astype(str) == key
+    n_cells = int(mask.sum())
+    suspension = _cluster_suspension(adata, mask)
+    try:
+        _pos, measurements = rank_measurements(adata, key)
+    except (KeyError, TypeError, ValueError):
+        measurements = {}
+    if measurements:
+        all_logfc = {gene: float(row["logfc"]) for gene, row in measurements.items()}
+        pct_in = {gene: float(row["pct_in"]) for gene, row in measurements.items()}
+        pct_out = {gene: float(row["pct_out"]) for gene, row in measurements.items()}
+    else:
+        all_logfc = None
+        pct_in = _detection(adata, key)
+        pct_out = {}
     return ranked_payload(
         order,
-        _detection(adata, str(cluster)),
+        pct_in,
         hypotheses,
+        pct_out=pct_out,
+        all_logfc=all_logfc,
         species=species,
         tissue=tissue,
+        suspension=suspension,
+        n_cells=n_cells,
         stage=stage,
         previous=previous,
         source=source,
         donor=donor,
-        cluster=str(cluster),
+        cluster=key,
     )
 
 
@@ -505,11 +622,11 @@ def payload_agreement(runtime: dict[str, Any], wilcoxon: dict[str, Any]) -> dict
     """Overlap of the two rankings. A mismatch is a contract gap, not a model error."""
 
     def ranked(payload: dict[str, Any]) -> list[str]:
-        return [str(item["gene"]) for item in list(payload["genes"])[:GENE_HEAD]]
+        return [str(item["g"]) for item in list(payload["top_genes"])[:GENE_HEAD]]
 
     def hits(payload: dict[str, Any]) -> list[tuple[str, tuple[str, ...]]]:
         return [
-            (str(item["name"]), tuple(str(gene) for gene in item["genes"]))
+            (str(item["name"]), tuple(str(gene) for gene in item["pos_hit"]))
             for item in list(payload["dictionary_hits"])
         ]
 
@@ -530,14 +647,11 @@ def payload_agreement(runtime: dict[str, Any], wilcoxon: dict[str, Any]) -> dict
 
 
 def user_text(task: str, payload: dict | str) -> str:
-    """Serialize one user message.
-
-    The name task uses spaced JSON. A string is sent unchanged.
-    """
+    """Serialize one user message as compact JSON matching v10 training."""
+    del task
     if isinstance(payload, str):
         return payload
-    separators = (",", ":") if task == "ml" else (", ", ": ")
-    return json.dumps(payload, ensure_ascii=False, separators=separators)
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
 def post_chat(
@@ -554,7 +668,7 @@ def post_chat(
         endpoint += "/v1/chat/completions"
     body = {
         "temperature": 0,
-        "max_tokens": 32,
+        "max_tokens": 64,
         "chat_template_kwargs": {"enable_thinking": False},
         "messages": [
             {"role": "system", "content": system},
@@ -586,7 +700,7 @@ def fetch_name(
     payload: dict[str, object],
     timeout: float | None = None,
     *,
-    maxlen: int = 2048,
+    maxlen: int = DEFAULT_NAME_MAXLEN,
     tokenizer: str | None = None,
     system: str | None = None,
 ) -> Decision:
@@ -605,8 +719,43 @@ def fetch_name(
     return parse_decision(text, hit_names(payload))
 
 
+NEG_SEVERE_PCT_IN = 0.50
+NEG_SEVERE_LOGFC = 2.0
+
+
 def _negative_high(row: dict | None) -> bool:
-    return row is not None and float(row["logfc"]) >= 1 and float(row["pct_in"]) >= 0.25
+    if row is None:
+        return False
+    pin = float(row["pct_in"])
+    pout = float(row.get("pct_out", 0.0))
+    return (
+        float(row["logfc"]) >= NEG_HIGH_LOGFC
+        and pin >= NEG_HIGH_PCT_IN
+        and (pin - pout) >= NEG_MIN_PCT_DIFF
+    )
+
+
+def _negative_severe(row: dict | None) -> bool:
+    if row is None:
+        return False
+    pin = float(row["pct_in"])
+    pout = float(row.get("pct_out", 0.0))
+    return (
+        float(row["logfc"]) >= NEG_SEVERE_LOGFC
+        and pin >= NEG_SEVERE_PCT_IN
+        and (pin - pout) >= NEG_MIN_PCT_DIFF
+    )
+
+
+def _low_positive_specific(row: dict) -> bool:
+    pin = float(row["pct_in"])
+    pout = float(row.get("pct_out", 0.0))
+    return (
+        float(row["logfc"]) > LOW_POS_MIN_LOGFC
+        and LOW_POS_MIN_PCT_IN <= pin < NEGATIVE_PRESENT_PCT
+        and pout <= LOW_POS_MAX_PCT_OUT
+        and (pin - pout) >= LOW_POS_MIN_PCT_DIFF
+    )
 
 
 def check_proposal(
@@ -625,43 +774,91 @@ def check_proposal(
     for item in hypotheses:
         by_name.setdefault(item.name, item)
 
-    def status(item: Hypothesis) -> str:
+    def support_info(item: Hypothesis) -> tuple[str, int, bool, list[str]]:
         rows = [measurements[gene] for gene in item.positive if gene in measurements]
         support = trial_support(rows, list(item.negative), measurements)
-        supported = support["n_positive_supported_detected"] >= 2
+        n_sup = int(support["n_positive_supported_detected"])
+        n_low = int(support["n_positive_low_specific"])
+        # Strict clean agreement still requires >=2 regular positive markers (so 88/12
+        # mixed clusters are not blocked from subclustering), while proposal_support
+        # includes low_pos so v10.1 calls on sparse/low-detection markers are kept.
+        supported = n_sup >= 2
         blocked = bool(support["blocked_by_negative"])
+        severe = bool(support["blocked_by_severe_negative"])
+        neg_genes = list(support["negative_genes"])
         if supported and not blocked:
-            return "clean"
-        if supported and blocked:
-            return "conflict"
-        return "weak"
+            return "clean", n_sup + n_low, False, []
+        if blocked:
+            return "conflict", n_sup + n_low, severe, neg_genes
+        return "weak", n_sup + n_low, False, []
 
-    states = {name: status(item) for name, item in by_name.items()}
-    state = states.get(proposal) if proposal else None
+    info = {name: support_info(item) for name, item in by_name.items()}
+    states = {name: st for name, (st, _n, _s, _g) in info.items()}
+    state, prop_support, prop_severe, prop_neg_genes = (
+        info.get(proposal, (None, 0, False, [])) if proposal else (None, 0, False, [])
+    )
     clean = [
         name for name, item_status in states.items() if item_status == "clean" and name != proposal
     ]
     if state == "clean":
-        return {"action": "agree", "name": proposal, "reason": "agree", "also_clean": clean}
+        return {
+            "action": "agree",
+            "name": proposal,
+            "reason": "agree",
+            "also_clean": clean,
+            "proposal_support": prop_support,
+            "severe_negative": False,
+            "negative_genes": [],
+        }
     if state == "conflict":
-        return {"action": "escalate", "name": None, "reason": "conflict", "also_clean": clean}
+        return {
+            "action": "escalate",
+            "name": None,
+            "reason": "conflict",
+            "also_clean": clean,
+            "proposal_support": prop_support,
+            "severe_negative": prop_severe,
+            "negative_genes": prop_neg_genes,
+        }
     if len(clean) == 1:
-        return {"action": "replace", "name": clean[0], "reason": "replace", "also_clean": []}
-    return {"action": "escalate", "name": None, "reason": "escalate", "also_clean": clean}
+        return {
+            "action": "replace",
+            "name": clean[0],
+            "reason": "replace",
+            "also_clean": [],
+            "proposal_support": prop_support,
+            "severe_negative": False,
+            "negative_genes": [],
+        }
+    return {
+        "action": "escalate",
+        "name": None,
+        "reason": "escalate",
+        "also_clean": clean,
+        "proposal_support": prop_support,
+        "severe_negative": False,
+        "negative_genes": [],
+    }
 
 
 def trial_support(positive: list[dict], negative: list[str], measurements: dict[str, dict]) -> dict:
-    """Detection-aware support for marker measurements."""
+    """Detection-aware support for marker measurements (aligned with v10.1 pos_hit & low_pos)."""
     detected = [
         row
         for row in positive
-        if float(row["logfc"]) > SUPPORT_LOGFC and float(row["pct_in"]) >= 0.25
+        if float(row["logfc"]) > SUPPORT_LOGFC and float(row["pct_in"]) >= NEGATIVE_PRESENT_PCT
     ]
-    blocked = sum(_negative_high(measurements.get(gene)) for gene in negative)
+    low_specific = [row for row in positive if _low_positive_specific(row)]
+    neg_genes = [gene for gene in negative if _negative_high(measurements.get(gene))]
+    severe = sum(_negative_severe(measurements.get(gene)) for gene in negative)
     mean = sum(float(row["logfc"]) for row in detected) / len(detected) if detected else None
     return {
         "n_positive_supported_detected": len(detected),
+        "n_positive_low_specific": len(low_specific),
         "mean_detected_logfc": mean,
-        "n_negative_high": blocked,
-        "blocked_by_negative": blocked > 0,
+        "n_negative_high": len(neg_genes),
+        "n_negative_severe": severe,
+        "negative_genes": neg_genes,
+        "blocked_by_negative": len(neg_genes) > 0,
+        "blocked_by_severe_negative": severe > 0,
     }

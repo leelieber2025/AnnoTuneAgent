@@ -18,7 +18,7 @@ Recommended usage::
     report = ata.run(
         prepared, "leiden", species="human",
         models=ata.ModelChain(
-            name=ata.TaskEndpoint(base=model_file, maxlen=2048),
+            name=ata.TaskEndpoint(base=model_file, maxlen=3072),
         ),
     )
 

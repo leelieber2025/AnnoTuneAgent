@@ -36,7 +36,7 @@ Enriched versus other cells: HLA-DRA (in 1.00, out 0.62, logfc 2.46); HLA-DRB1 (
 Also detected: CD14 (in 0.87, out 0.42, logfc 1.71); FCN1 (in 0.99, out 0.59, logfc 1.83); CSF1R (in 0.62, out 0.31, logfc 1.16); S100A8 (in 1.00, out 0.57, logfc 2.39); VCAN (in 0.94, out 0.50, logfc 1.59); S100A4 (in 1.00, out 0.95, logfc 0.81); ANXA1 (in 0.81, out 0.69, logfc 0.35).
 ```
 
-The first line is the species, the tissue when `run` was given one, the
+The first line is the species, the tissue pages when `run` was given any, the
 number of cells, and the question. Paste from this line through `Also
 detected`.
 
@@ -124,7 +124,7 @@ has no single title of its own. A titled cluster with a hint is in `review`.
 | `marker_thresholds` | The cutoffs used for that check |
 | `dotplot` | Path of the PDF when `dotplot_path` was set |
 | `doublets` | Doublet summary stored by `prepare` |
-| `tissue` | Tissue page passed to `run` |
+| `tissue` | Tissue page or pages passed to `run` |
 | `tissues` | Tissue pages available for the species |
 | `annotation_code` | Python that redraws the UMAP and the dotplot from the written titles |
 
