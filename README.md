@@ -166,14 +166,19 @@ Face Hub: [lieberlee/annotune-qwen3.5-4b-gguf](https://huggingface.co/lieberlee/
 The tokenizer is installed with the package. See
 [docs/tutorials/load_model.ipynb](docs/tutorials/load_model.ipynb).
 
+For targeted gene panels, pass `targeted_panel=True` to `run()` or use
+`--targeted-panel` in the CLI. This normalizes marker scores by measured
+positive markers (with a minimum denominator of two), including during
+retests and subclustering. The default remains full-panel scoring.
+
 ## Status
 
-**0.2.1 (Beta).** Import as `import annotuneagent as ata`.
+**0.2.2 (Beta).** Import as `import annotuneagent as ata`.
 
 ## Citation
 
 For the software record, cite the [Zenodo DOI](https://doi.org/10.5281/zenodo.24092828).
-Pin the package version used in the analysis, for example `annotuneagent==0.2.1`.
+Pin the package version used in the analysis, for example `annotuneagent==0.2.2`.
 
 ## License
 

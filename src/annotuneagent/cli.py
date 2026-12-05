@@ -228,6 +228,11 @@ def main(argv: list[str] | None = None) -> int:
         action="append",
         help="built-in dictionary name; repeat for each candidate",
     )
+    parser.add_argument(
+        "--targeted-panel",
+        action="store_true",
+        help="normalize marker scores by measured markers for targeted gene panels",
+    )
     parser.add_argument("--hypotheses", type=Path, help="JSON list of {name, positive, negative}")
     parser.add_argument(
         "--catalog",
@@ -423,6 +428,7 @@ def main(argv: list[str] | None = None) -> int:
         species=args.species,
         tissue=args.tissue,
         hypotheses=hypotheses,
+        targeted_panel=args.targeted_panel,
         catalog=catalog,
         models=models,
         source=args.input.name,

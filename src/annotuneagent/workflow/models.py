@@ -189,6 +189,7 @@ def _run_models(
     donor: str | None,
     model_clusters,
     min_margin: float,
+    targeted_panel: bool = False,
 ) -> list[Hypothesis]:
     """Score model replies. A retest adds types for that cluster only."""
     chosen = None if model_clusters is None else {str(item) for item in model_clusters}
@@ -280,6 +281,7 @@ def _run_models(
                     [*kept, *added],
                     min_margin,
                     clusters=[cluster],
+                    targeted_panel=targeted_panel,
                 )[0]
                 # The vote views were recorded on the record this one replaces.
                 for field in ("votes", "vote_label", "escalate"):
@@ -422,9 +424,8 @@ def _invoke(endpoint: TaskEndpoint, payload: dict, fetch, parse, system: str, ta
                 "maxlen": limit,
                 "tokenizer": endpoint.tokenizer,
                 "system": endpoint.system or system,
+                "abstain_threshold": endpoint.abstain_threshold,
             }
-            if endpoint.abstain_threshold is not None:
-                extra["abstain_threshold"] = endpoint.abstain_threshold
             return fetch(endpoint.url, payload, **extra), None
         raise ValueError("task needs a url, an adapter, or an ask function")
     except Exception as exc:

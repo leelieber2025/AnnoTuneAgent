@@ -98,7 +98,8 @@ def settle_cluster(
     if check is not None and check.get("action") == "replace" and check.get("name"):
         proposals.append({"source": "check", "name": str(check["name"])})
     spoken = {"marker": marker, "name": name}
-    if cytotoxic_mixture(ranking):
+    mixture = cytotoxic_mixture(ranking) and not _mature_nkt_intersection(name, ranking)
+    if mixture:
         return {
             "proposals": proposals,
             "added": list(added),
@@ -143,6 +144,10 @@ def settle_cluster(
     if mait and mait != label:
         notes_extra.append("MAIT markers are enriched")
         label = mait
+    if _mature_nkt_intersection(name, ranking) and not _nkt_name_rejected(check):
+        if label != "mature NK T cell":
+            notes_extra.append("T and NK markers meet on mature NK T cell")
+        label = "mature NK T cell"
     leukocyte = _monocyte_over_platelet(label, ranking, species, dag, label_map)
     if leukocyte:
         if label and label != leukocyte:
@@ -260,6 +265,9 @@ def _choose_label(
                 specific_only = _unique_specific_over_broad(ranking, check, species, dag, label_map)
                 if specific_only:
                     return specific_only, [], close
+                stage = _immature_neutrophil_over_mature(ranking)
+                if stage:
+                    return stage, [], close
                 return None, [], close
             spoken = {"marker": marker_name, "name": None}
         else:
@@ -430,11 +438,11 @@ def _unique_specific_over_broad(
 
 
 def _marker_past_broad_type(label, marker, ranking, species, dag, label_map) -> str | None:
-    """Use a specific marker when a broad title is on another lineage.
+    """Replace a broad title with a program-specific descendant.
 
     The broad titles are fibroblast, smooth muscle cell, macrophage, and
-    monocyte. The marker has to be program-specific. A more specific
-    descendant replaces the broad title. Another broad title does not.
+    monocyte. A marker on another lineage does not replace the title.
+    Another broad title does not either.
     """
     if not label or not marker or str(marker) == str(label):
         return None
@@ -446,9 +454,7 @@ def _marker_past_broad_type(label, marker, ranking, species, dag, label_map) -> 
         return None
     if _is_descendant(str(marker), str(label), species, dag, label_map):
         return str(marker)
-    if _same_lineage(str(label), str(marker), species, dag, label_map):
-        return None
-    return str(marker)
+    return None
 
 
 def _marker_when_agreed_program_is_off(
@@ -576,6 +582,60 @@ def _keep_named_child(names, spoken, ranking, species, dag, label_map) -> str | 
 
 
 _NK_SPECIFIC_MARKERS = frozenset({"Ncr1", "Klrb1c", "KLRF1", "NCAM1"})
+# Ncr1 and KLRF1 mark NK cells. Mature NK T cells share Klrb1c, Nkg7, and CD3.
+_NK_EXCLUSIVE = frozenset({"Ncr1", "NCR1", "KLRF1"})
+# Genes that separate a mature neutrophil from the immature bone-marrow stage.
+_MATURE_NEUTROPHIL = frozenset({"Retnlg", "Ly6g", "FCGR3B", "CXCR2"})
+
+
+def _mature_nkt_intersection(name: str | None, ranking: list[dict] | None) -> bool:
+    """True when the name is a specific mature NK T cell and NK-exclusive genes are absent.
+
+    T and NK programs are both on in that cell. Ncr1 or KLRF1 on the NK panel
+    is a separate NK program, so the cluster stays a mixture. Missing NK
+    ``lead_genes`` also stays a mixture.
+    """
+    if name != "mature NK T cell":
+        return False
+    by_name = {str(row.get("name")): row for row in ranking or [] if row.get("name")}
+    nkt = by_name.get("mature NK T cell")
+    nk = by_name.get("NK cell")
+    if nkt is None or nk is None or nkt.get("program_specific") is not True:
+        return False
+    if "lead_genes" not in nk:
+        return False
+    leads = {str(gene) for gene in (nk.get("lead_genes") or ())}
+    return not (leads & _NK_EXCLUSIVE)
+
+
+def _nkt_name_rejected(check: dict[str, object] | None) -> bool:
+    """True when the check rule blocked the name with a severe negative."""
+    if check is None:
+        return False
+    if str(check.get("reason") or "") != "conflict":
+        return False
+    return check.get("severe_negative", True) is not False
+
+
+def _immature_neutrophil_over_mature(ranking: list[dict] | None) -> str | None:
+    """Write immature neutrophil when its panel is specific and mature genes are absent.
+
+    ``lead_genes`` holds positives with log fold-change at least 1. Retnlg, Ly6g,
+    FCGR3B, or CXCR2 in the neutrophil leads keeps the parent call unresolved.
+    """
+    by_name = {str(row.get("name")): row for row in ranking or [] if row.get("name")}
+    child = by_name.get("immature neutrophil")
+    parent = by_name.get("neutrophil")
+    if child is None or parent is None:
+        return None
+    if child.get("eligible") is False or child.get("program_specific") is not True:
+        return None
+    if "lead_genes" not in parent:
+        return None
+    leads = {str(gene) for gene in (parent.get("lead_genes") or ())}
+    if leads & _MATURE_NEUTROPHIL:
+        return None
+    return "immature neutrophil"
 
 
 def cytotoxic_mixture(ranking: list[dict] | None) -> bool:

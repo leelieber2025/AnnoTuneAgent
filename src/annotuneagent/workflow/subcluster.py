@@ -231,7 +231,7 @@ def _withhold_shared_mural(row: dict) -> bool:
 
 
 def _annotate_split_children(
-    adata, cluster_key, part, hypotheses, min_margin
+    adata, cluster_key, part, hypotheses, min_margin, *, targeted_panel=False
 ) -> list[dict[str, object]]:
     """Score each child against every other cell, including cells outside the parent.
 
@@ -251,6 +251,7 @@ def _annotate_split_children(
             hypotheses,
             min_margin,
             clusters=wanted,
+            targeted_panel=targeted_panel,
         )
     finally:
         if _SPLIT_SCORE_KEY in adata.obs.columns:
@@ -336,6 +337,7 @@ def _split_lineage_disagreements(
     dag,
     label_map,
     arbitration,
+    targeted_panel=False,
 ) -> None:
     """Split a cluster when the name call and another supported type differ.
 
@@ -392,7 +394,9 @@ def _split_lineage_disagreements(
             continue
         if int(part.obs[SUBCLUSTER_KEY].astype(str).nunique()) > 2:
             continue
-        child_records = _annotate_split_children(adata, cluster_key, part, kept, min_margin)
+        child_records = _annotate_split_children(
+            adata, cluster_key, part, kept, min_margin, targeted_panel=targeted_panel
+        )
         pair = _endothelial_pericyte_calls(name, other)
         if pair:
             for row in child_records:
@@ -442,13 +446,14 @@ def _publish_child_records(children: list[dict]) -> list[dict]:
     return rows
 
 
-def _annotate(adata, cluster_key, hypotheses, min_margin, clusters=None):
+def _annotate(adata, cluster_key, hypotheses, min_margin, clusters=None, *, targeted_panel=False):
     return annotate(
         adata,
         cluster_key,
         hypotheses,
         min_margin=min_margin,
         clusters=clusters,
+        targeted_panel=targeted_panel,
     )
 
 

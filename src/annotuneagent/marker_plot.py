@@ -14,7 +14,7 @@ import scanpy as sc
 from anndata import AnnData
 from scipy import sparse
 
-from .evidence import logfc_pseudocount, measure_gene
+from .evidence import logfc_pseudocount, measure_gene, resolve_gene_aliases
 from .markers import _page_list, load_entries
 
 MIN_PCT_IN = 0.25
@@ -30,6 +30,9 @@ def select_marker_panels(
     tissue: str | Sequence[str] | None,
 ) -> tuple[dict[str, list[str]], dict[str, list[dict[str, object]]], dict[str, str]]:
     """Keep cited positive and support markers that are expressed and enriched.
+
+    Panels contain actual matrix column names. Validation rows retain the
+    canonical ``gene`` and identify its resolved ``measured_gene``.
 
     A type with no passing marker is still drawn with its best-measured cited
     genes; its status stays ``no_marker_passed_expression_check``.
@@ -71,9 +74,10 @@ def select_marker_panels(
         rows: list[dict[str, object]] = []
         pmids = re.findall(r"PMID:\d+", entry.evidence)
         cited = (*entry.positive, *entry.support)
-        n_tests = sum(gene in observed for gene in cited)
+        alias_map = resolve_gene_aliases(list(cited), observed)
+        n_tests = len(alias_map)
         for gene in cited:
-            if gene not in observed:
+            if gene not in alias_map:
                 rows.append(
                     {
                         "gene": gene,
@@ -84,8 +88,9 @@ def select_marker_panels(
                     }
                 )
                 continue
-            evidence = measure_gene(adata, mask, gene, direction="positive")
-            column = adata[:, gene].X
+            measured_gene = alias_map[gene]
+            evidence = measure_gene(adata, mask, measured_gene, direction="positive")
+            column = adata[:, measured_gene].X
             values = (
                 column.toarray().ravel() if sparse.issparse(column) else np.asarray(column).ravel()
             )
@@ -116,6 +121,7 @@ def select_marker_panels(
                     "gene": gene,
                     "literature": entry.evidence,
                     "pmids": pmids,
+                    "measured_gene": measured_gene,
                     "pct_in": evidence.pct_in,
                     "mean_in": evidence.mean_in,
                     "mean_out": evidence.mean_out,
@@ -140,7 +146,7 @@ def select_marker_panels(
         for row in chosen:
             row["selected"] = True
         if chosen:
-            panels[name] = [str(row["gene"]) for row in chosen]
+            panels[name] = [str(row["measured_gene"]) for row in chosen]
             status[name] = "selected"
         else:
             status[name] = "no_marker_passed_expression_check"
@@ -155,7 +161,9 @@ def select_marker_panels(
                 )
             )
             if measured:
-                panels[name] = [str(row["gene"]) for row in measured[:MAX_MARKERS_PER_TYPE]]
+                panels[name] = [
+                    str(row["measured_gene"]) for row in measured[:MAX_MARKERS_PER_TYPE]
+                ]
         checks[name] = rows
     return panels, checks, status
 

@@ -450,6 +450,25 @@ def _drop_ribosomal_clusters(
 
 
 _KNN_HINT_MIN_SHARE = 0.50
+# A pair of supported names outranks a neighbor that only just holds half the weight.
+_KNN_HINT_CHOICE_SHARE = 0.75
+
+
+def _supported_choice_pair(record: dict) -> bool:
+    """True when two ranking names each have their own positive program."""
+    names: list[str] = []
+    ranking = [row for row in record.get("ranking") or [] if row.get("name")]
+    if not any("program_on" in row for row in ranking):
+        return False
+    for row in ranking:
+        if row.get("eligible") is False or row.get("program_on") is not True:
+            continue
+        name = str(row["name"])
+        if name not in names:
+            names.append(name)
+        if len(names) >= 2:
+            return True
+    return False
 
 
 def _hint_blank_labels_by_knn(adata, cluster_key, records, resolved) -> None:
@@ -457,8 +476,9 @@ def _hint_blank_labels_by_knn(adata, cluster_key, records, resolved) -> None:
 
     Uses the high-dimensional neighbor graph (``adata.obsp["connectivities"]``) rather
     than 2D UMAP coordinates, and only writes a hint when a single labeled neighbor
-    carries at least half of the cluster's outgoing connectivity weight. Never writes
-    a hard ``written_label`` or overrides an abstention.
+    carries at least half of the cluster's outgoing connectivity weight. A cluster
+    with two supported names needs a three-quarter share before that hint is written.
+    Never writes a hard ``written_label`` or overrides an abstention.
     """
     if "connectivities" not in adata.obsp:
         return
@@ -505,7 +525,8 @@ def _hint_blank_labels_by_knn(adata, cluster_key, records, resolved) -> None:
             continue
         best_other, best_weight = max(totals.items(), key=lambda item: (item[1], item[0]))
         share = best_weight / outgoing
-        if share < _KNN_HINT_MIN_SHARE:
+        floor = _KNN_HINT_CHOICE_SHARE if _supported_choice_pair(record) else _KNN_HINT_MIN_SHARE
+        if share < floor:
             continue
         note = f"nearest kNN neighbor: {best_other} {donors[best_other]} (share {share:.2f})"
         record["hint"] = note if not record.get("hint") else f"{record['hint']}; {note}"

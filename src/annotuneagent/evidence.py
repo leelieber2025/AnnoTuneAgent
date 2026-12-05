@@ -83,12 +83,53 @@ def logfc_pseudocount(adata: AnnData) -> float:
 _LOG1P_MAX = 30.0
 # Marker columns are copied once. The cap keeps that copy near 256 MB.
 _MARKER_CHUNK_BYTES = 256 * 1024 * 1024
-# Per-thread cluster sums stay under this. Above it, one thread owns the sum.
-_PARTIAL_SUM_BYTES = 1024 * 1024 * 1024
 
 
 def _cpus() -> int:
-    return max(1, os.cpu_count() or 1)
+    """Cores this process may use.
+
+    ``OMP_THREAD_LIMIT`` is the same cap OpenMP applies. A missing or unusable
+    value leaves the count at ``os.cpu_count()``.
+    """
+    count = max(1, os.cpu_count() or 1)
+    raw = os.environ.get("OMP_THREAD_LIMIT", "").strip()
+    if not raw:
+        return count
+    try:
+        limit = int(raw)
+    except ValueError:
+        return count
+    if limit < 1:
+        return count
+    return min(count, limit)
+
+
+def _nnz_edges(indptr, workers: int) -> list[int]:
+    """Split CSR rows or CSC columns so each piece holds about the same nnz.
+
+    ``indptr[i]`` is the first stored element of row or column ``i``. The cut
+    is the same lower-bound split as a static OpenMP chunk over a sparse axis:
+    thread ``t`` starts at the first major index whose ``indptr`` reaches
+    ``t * nnz / workers``.
+    """
+    major = int(indptr.shape[0]) - 1
+    if major <= 0:
+        return [0, 0]
+    nnz = int(indptr[major])
+    workers = min(int(workers), major, nnz if nnz > 0 else 1)
+    if workers <= 1:
+        return [0, major]
+    per = nnz // workers
+    edges = [0]
+    for index in range(1, workers):
+        row = int(np.searchsorted(indptr, index * per, side="left"))
+        if row > major:
+            row = major
+        if row > edges[-1]:
+            edges.append(row)
+    if edges[-1] != major:
+        edges.append(major)
+    return edges
 
 
 def _expression_values(adata: AnnData) -> np.ndarray:
@@ -598,10 +639,15 @@ def undeclared_groups(
 def _group_linear_sums(matrix, codes: np.ndarray, n_clusters: int) -> tuple[np.ndarray, np.ndarray]:
     n_vars = int(matrix.shape[1])
     if sparse.issparse(matrix):
-        stored = matrix.tocsr()
-        data = np.expm1(np.asarray(stored.data, dtype=np.float64))
-        totals = np.bincount(stored.indices, weights=data, minlength=n_vars).astype(np.float64)
-        sums = _sparse_cluster_sums(stored.indptr, stored.indices, data, codes, n_clusters, n_vars)
+        stored = matrix.tocsr(copy=True)
+        stored.data = np.expm1(np.asarray(stored.data, dtype=np.float64))
+        totals = np.bincount(stored.indices, weights=stored.data, minlength=n_vars).astype(
+            np.float64, copy=False
+        )
+        columns = stored.tocsc()
+        sums = _sparse_cluster_sums(
+            columns.indptr, columns.indices, columns.data, codes, n_clusters, n_vars
+        )
         return sums, totals
     # Column blocks keep the float64 copy near _MARKER_CHUNK_BYTES.
     n_obs = int(matrix.shape[0])
@@ -619,39 +665,41 @@ def _group_linear_sums(matrix, codes: np.ndarray, n_clusters: int) -> tuple[np.n
 
 
 def _sparse_cluster_sums(indptr, indices, data, codes, n_clusters: int, n_vars: int) -> np.ndarray:
-    n_obs = int(codes.shape[0])
-    workers = min(_cpus(), max(n_obs, 1))
-    partial_bytes = workers * n_clusters * n_vars * 8
-    if workers == 1 or n_obs < 2 or partial_bytes > _PARTIAL_SUM_BYTES:
-        return _sum_row_range(indptr, indices, data, codes, n_clusters, n_vars, 0, n_obs)
-    _sum_row_range(indptr, indices, data, codes, n_clusters, n_vars, 0, 0)
-    edges = [int(i * n_obs / workers) for i in range(workers + 1)]
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        parts = list(
-            pool.map(
-                lambda start, stop: _sum_row_range(
-                    indptr, indices, data, codes, n_clusters, n_vars, start, stop
-                ),
-                edges[:-1],
-                edges[1:],
+    """Sum CSC columns into ``(cluster, gene)``.
+
+    Each thread owns a contiguous column range, so a gene is added in stored
+    order on one thread. The result does not depend on how many threads run.
+    """
+    sums = np.zeros((n_clusters, n_vars), dtype=np.float64)
+    if n_vars <= 0 or n_clusters <= 0:
+        return sums
+    workers = min(_cpus(), n_vars)
+    edges = _nnz_edges(indptr, workers)
+    # Compile on this thread, then give every core a slice.
+    _sum_column_range(indptr, indices, data, codes, sums, 0, 0)
+    if len(edges) <= 2:
+        _sum_column_range(indptr, indices, data, codes, sums, edges[0], edges[-1])
+        return sums
+    with ThreadPoolExecutor(max_workers=len(edges) - 1) as pool:
+        futures = [
+            pool.submit(
+                _sum_column_range, indptr, indices, data, codes, sums, edges[i], edges[i + 1]
             )
-        )
-    sums = parts[0]
-    for part in parts[1:]:
-        sums += part
+            for i in range(len(edges) - 1)
+        ]
+        for future in futures:
+            future.result()
     return sums
 
 
 @numba.njit(cache=True, nogil=True)
-def _sum_row_range(indptr, indices, data, codes, n_clusters, n_vars, start, stop):
-    sums = np.zeros((n_clusters, n_vars), dtype=np.float64)
-    for row in range(start, stop):
-        cluster = codes[row]
-        if cluster < 0:
-            continue
-        for pointer in range(indptr[row], indptr[row + 1]):
-            sums[cluster, indices[pointer]] += data[pointer]
-    return sums
+def _sum_column_range(indptr, indices, data, codes, sums, start, stop):
+    for column in range(start, stop):
+        for pointer in range(indptr[column], indptr[column + 1]):
+            cluster = codes[indices[pointer]]
+            if cluster < 0:
+                continue
+            sums[cluster, column] += data[pointer]
 
 
 def negative_marker_conflicts(pct_in: float, pct_out: float, logfc: float) -> bool:

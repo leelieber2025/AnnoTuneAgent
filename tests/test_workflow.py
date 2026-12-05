@@ -1014,7 +1014,7 @@ def test_agreement_without_specific_markers_stays_written_for_review():
     assert gap["hint"] == "unexplained: KRT8, KRT18"
 
 
-def test_broad_smooth_muscle_yields_to_a_specific_marker():
+def test_broad_smooth_muscle_stays_when_the_marker_is_another_lineage():
     basal = "basal-myoepithelial cell of mammary gland"
     settled = settle_cluster(
         marker=basal,
@@ -1041,11 +1041,11 @@ def test_broad_smooth_muscle_yields_to_a_specific_marker():
         marker_labeled=True,
         check={"action": "agree", "name": "smooth muscle cell"},
     )
-    assert settled["written_label"] == basal
+    assert settled["written_label"] == "smooth muscle cell"
     assert settled["final_reason"] == "check_rule"
 
 
-def test_broad_fibroblast_yields_to_theca_and_not_to_smooth_muscle():
+def test_broad_fibroblast_stays_when_the_marker_is_theca_or_smooth_muscle():
     theca = settle_cluster(
         marker="theca cell",
         name="fibroblast",
@@ -1060,12 +1060,18 @@ def test_broad_fibroblast_yields_to_theca_and_not_to_smooth_muscle():
                 "program_specific": True,
                 "n_positive": 2,
             },
-            _absent("fibroblast", 0.4),
+            {
+                "name": "fibroblast",
+                "score": 1.0,
+                "program_on": True,
+                "program_specific": False,
+                "n_positive": 5,
+            },
         ],
         marker_labeled=True,
         check={"action": "agree", "name": "fibroblast"},
     )
-    assert theca["written_label"] == "theca cell"
+    assert theca["written_label"] == "fibroblast"
     muscle = settle_cluster(
         marker="smooth muscle cell",
         name="fibroblast",
@@ -1394,7 +1400,9 @@ def test_endothelial_pericyte_split_leaves_double_positive_cells_unlabeled(monke
         part.obs[wf.SUBCLUSTER_KEY] = np.array(["0"] * 55 + ["1"] * (part.n_obs - 55))
         return True
 
-    def fake_annotate(adata, cluster_key, hypotheses, min_margin, clusters=None):
+    def fake_annotate(
+        adata, cluster_key, hypotheses, min_margin, clusters=None, *, targeted_panel=False
+    ):
         if cluster_key == wf._SPLIT_SCORE_KEY:
             names = {"split:0": "endothelial cell", "split:1": "pericyte"}
             ids = list(clusters) if clusters is not None else list(names)
@@ -2234,6 +2242,181 @@ def test_specific_mature_nkt_is_not_a_cytotoxic_mixture():
         },
     ]
     assert wf.cytotoxic_mixture(pure_cd8) is False
+
+
+def test_named_mature_nkt_without_ncr1_is_written():
+    ranking = [
+        {"name": "T cell", "score": 1.4, "program_specific": True, "lead_genes": ["Cd3d", "Cd3e"]},
+        {
+            "name": "mature NK T cell",
+            "score": 1.2,
+            "program_specific": True,
+            "lead_genes": ["Cd3d", "Nkg7", "Klrb1c"],
+        },
+        {
+            "name": "NK cell",
+            "score": 1.0,
+            "program_specific": True,
+            "lead_genes": ["Nkg7", "Klrd1", "Klrb1c"],
+        },
+    ]
+    assert wf.cytotoxic_mixture(ranking) is True
+    settled = settle_cluster(
+        marker="T cell",
+        name="mature NK T cell",
+        added=[],
+        cells=97,
+        species="mouse",
+        ranking=ranking,
+        margin=0.2,
+        marker_labeled=True,
+    )
+    assert settled["written_label"] == "mature NK T cell"
+    assert settled["final_reason"] != "cytotoxic_mixture"
+    blocked = [
+        {**row, "lead_genes": ["Nkg7", "Klrd1", "Ncr1"]} if row["name"] == "NK cell" else row
+        for row in ranking
+    ]
+    held = settle_cluster(
+        marker="T cell",
+        name="mature NK T cell",
+        added=[],
+        cells=97,
+        species="mouse",
+        ranking=blocked,
+        margin=0.2,
+        marker_labeled=True,
+    )
+    assert held["written_label"] is None
+    assert held["final_reason"] == "cytotoxic_mixture"
+
+
+def test_immature_neutrophil_is_written_when_mature_genes_are_absent():
+    ranking = [
+        {
+            "name": "neutrophil",
+            "score": 1.5,
+            "program_specific": True,
+            "program_on": True,
+            "eligible": True,
+            "lead_genes": ["S100a8", "S100a9", "Ltf"],
+        },
+        {
+            "name": "immature neutrophil",
+            "score": 1.2,
+            "program_specific": True,
+            "program_on": True,
+            "eligible": True,
+            "lead_genes": ["Camp", "Ltf", "Ngp", "Cebpe"],
+        },
+    ]
+    check = {"action": "escalate", "name": None, "reason": "abstain", "also_clean": []}
+    settled = settle_cluster(
+        marker="neutrophil",
+        name=None,
+        added=[],
+        cells=553,
+        species="mouse",
+        ranking=ranking,
+        margin=0.3,
+        marker_labeled=True,
+        check=check,
+    )
+    assert settled["written_label"] == "immature neutrophil"
+    mature = [
+        {**row, "lead_genes": ["S100a8", "Retnlg", "Ly6g"]} if row["name"] == "neutrophil" else row
+        for row in ranking
+    ]
+    held = settle_cluster(
+        marker="neutrophil",
+        name=None,
+        added=[],
+        cells=553,
+        species="mouse",
+        ranking=mature,
+        margin=0.3,
+        marker_labeled=True,
+        check=check,
+    )
+    assert held["written_label"] is None
+
+
+def test_closed_clusters_and_unsupported_names_leave_the_choice_list():
+    from annotuneagent.workflow import annotation_code
+
+    adata = AnnData(
+        X=np.zeros((4, 1)),
+        obs={"leiden": ["0", "1", "2", "3"], "annotune_label": [pd.NA, pd.NA, pd.NA, pd.NA]},
+    )
+    records = [
+        {
+            "cluster": "0",
+            "final_reason": "subcluster_labels",
+            "ranking": [
+                {"name": "ILC1", "program_on": True},
+                {"name": "T cell", "program_on": True},
+            ],
+        },
+        {
+            "cluster": "1",
+            "final_reason": "low_quality",
+            "final_status": "removed",
+            "ranking": [
+                {"name": "plasmacytoid dendritic cell", "program_on": True},
+                {"name": "megakaryocyte", "program_on": False},
+            ],
+        },
+        {
+            "cluster": "2",
+            "final_reason": "check_rule",
+            "ranking": [
+                {"name": "macrophage", "program_on": True, "eligible": True},
+                {"name": "osteoclast", "program_on": False, "eligible": True},
+            ],
+        },
+        {
+            "cluster": "3",
+            "final_reason": "check_rule",
+            "ranking": [
+                {"name": "neutrophil", "program_on": True, "eligible": True},
+                {"name": "immature neutrophil", "program_on": True, "eligible": True},
+            ],
+        },
+    ]
+    code = annotation_code(adata, records, "leiden", "annotune_label", {}, [])
+    assert "ILC1" not in code
+    assert "megakaryocyte" not in code
+    assert "osteoclast" not in code
+    assert "'3': ['neutrophil', 'immature neutrophil']" in code
+
+
+def test_knn_hint_yields_to_a_supported_pair_until_the_share_is_high():
+    from annotuneagent.workflow import _hint_blank_labels_by_knn
+
+    adata = AnnData(X=np.zeros((6, 1)), obs={"leiden": ["0", "0", "1", "1", "2", "2"]})
+    weights = np.zeros((6, 6))
+    weights[0, 2] = 0.53
+    weights[1, 4] = 0.47
+    adata.obsp["connectivities"] = sparse.csr_matrix(weights)
+    blank = {
+        "cluster": "0",
+        "written_label": None,
+        "final_reason": "check_rule",
+        "ranking": [
+            {"name": "neutrophil", "program_on": True},
+            {"name": "immature neutrophil", "program_on": True},
+        ],
+    }
+    labeled = {"cluster": "1", "written_label": "neutrophil", "final_reason": "check_rule"}
+    other = {"cluster": "2", "written_label": "B cell", "final_reason": "check_rule"}
+    records = [blank, labeled, other]
+    _hint_blank_labels_by_knn(adata, "leiden", records, {})
+    assert blank.get("hint") is None
+    weights[0, 2] = 0.80
+    weights[1, 4] = 0.20
+    adata.obsp["connectivities"] = sparse.csr_matrix(weights)
+    _hint_blank_labels_by_knn(adata, "leiden", records, {})
+    assert blank["hint"].startswith("nearest kNN neighbor: 1 neutrophil")
 
 
 def test_partial_subcluster_labels_are_written_when_multiple_types_resolve():

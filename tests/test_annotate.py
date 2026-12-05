@@ -604,4 +604,4 @@ def test_numba_kernels_release_the_gil():
     from annotuneagent import evidence
 
     assert evidence._marker_chunk.targetoptions["nogil"]
-    assert evidence._sum_row_range.targetoptions["nogil"]
+    assert evidence._sum_column_range.targetoptions["nogil"]

@@ -186,6 +186,51 @@ def _cluster_query(
     return "\n".join(lines)
 
 
+def _unresolved_pair(record: dict[str, Any]) -> list[str]:
+    """Two names that still need a person, each with its own positive genes.
+
+    A parent that already split, and a cluster removed as low quality, are
+    closed. A second name with ``program_on`` false is not a real alternative.
+    """
+    if record.get("final_status") == "removed" or record.get("final_reason") in {
+        "subcluster_labels",
+        "low_quality",
+    }:
+        return []
+    ranking = [row for row in record.get("ranking") or [] if row.get("name")]
+    supported = [
+        str(row["name"])
+        for row in ranking
+        if row.get("eligible") is not False and row.get("program_on") is True
+    ]
+    # One supported program drops names that have no positive genes of their own.
+    # When none are supported, keep the previous top names for an open cluster.
+    pool = list(dict.fromkeys(supported))
+    if not pool:
+        pool = [str(row["name"]) for row in ranking if row.get("eligible") is not False]
+    names: list[str] = []
+    by_name = {str(row.get("name")): row for row in ranking}
+    for item in list(record.get("choices") or []):
+        candidate = str(item)
+        if candidate in names:
+            continue
+        if pool and candidate not in pool and supported:
+            continue
+        if by_name.get(candidate, {}).get("eligible") is False:
+            continue
+        names.append(candidate)
+        if len(names) >= 2:
+            break
+    if len(names) < 2:
+        for candidate in pool:
+            if candidate in names:
+                continue
+            names.append(candidate)
+            if len(names) >= 2:
+                break
+    return names[:2]
+
+
 def _cluster_order(cluster: str) -> tuple:
     """Sort ``16`` before ``16.0`` and ``16.1``, and ``2`` before ``10``."""
     keys: list[tuple[int, int | str]] = []
@@ -219,18 +264,9 @@ def annotation_code(
         cluster = str(record["cluster"])
         if cluster in assigned:
             continue
-        candidate_names: list[str] = []
-        for item in list(record.get("choices") or []):
-            if item not in candidate_names:
-                candidate_names.append(str(item))
-        for item in record.get("ranking") or []:
-            candidate = str(item["name"])
-            if candidate not in candidate_names:
-                candidate_names.append(candidate)
-            if len(candidate_names) >= 2:
-                break
-        if candidate_names:
-            choices[cluster] = candidate_names[:2]
+        pair = _unresolved_pair(record)
+        if pair:
+            choices[cluster] = pair
     order = sorted(assigned, key=_cluster_order)
     mapping = {cluster: assigned[cluster] for cluster in order}
     lines = [

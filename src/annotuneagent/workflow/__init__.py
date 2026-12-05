@@ -226,6 +226,7 @@ def run(
     hypotheses: list[Hypothesis] | None = None,
     user_hypotheses: list[Hypothesis] | None = None,
     min_margin: float = DEFAULT_MIN_MARGIN,
+    targeted_panel: bool = False,
     catalog: list[Hypothesis] | None = None,
     models: ModelChain | None = None,
     stage: str = "",
@@ -275,6 +276,9 @@ def run(
     in ``model_clusters``. That includes clusters the marker score already
     named. The check rule can write a different title.
 
+    ``targeted_panel`` normalizes marker scores by measured positive markers
+    (at least two), for assays with a deliberately restricted gene panel.
+
     ``adata`` is changed in place. The only annotation column added is
     ``label_key``. ``annotune_sub`` is added only when a cluster stays split,
     and a column from an earlier run is removed first. Status and hints stay
@@ -303,7 +307,7 @@ def run(
     pool = list(catalog) if catalog is not None else list(kept)
     started = time.perf_counter()
     with _timed("run  score markers") as note:
-        records = _annotate(adata, cluster_key, kept, min_margin)
+        records = _annotate(adata, cluster_key, kept, min_margin, targeted_panel=targeted_panel)
         labeled = sum(record["status"] == "label" for record in records)
         note["detail"] = f"{labeled} of {len(records)} clusters labeled"
     used = {item.name for item in kept}
@@ -320,7 +324,7 @@ def run(
     if extras:
         kept = [*kept, *extras]
         with _timed("run  score added markers") as note:
-            records = _annotate(adata, cluster_key, kept, min_margin)
+            records = _annotate(adata, cluster_key, kept, min_margin, targeted_panel=targeted_panel)
             note["detail"] = f"{len(extras)} added"
     children: list[dict[str, object]] = []
     if subcluster:
@@ -334,7 +338,9 @@ def run(
                 part = adata[mask].copy()
                 if not _subcluster(part):
                     continue
-                child_records = _annotate_split_children(adata, cluster_key, part, kept, min_margin)
+                child_records = _annotate_split_children(
+                    adata, cluster_key, part, kept, min_margin, targeted_panel=targeted_panel
+                )
                 for child in child_records:
                     child["parent"] = str(record["cluster"])
                     child["cluster"] = f"{record['cluster']}.{child['cluster']}"
@@ -369,6 +375,7 @@ def run(
             donor=_one_donor(adata, donor),
             model_clusters=model_clusters,
             min_margin=min_margin,
+            targeted_panel=targeted_panel,
         )
     dag = label_map = None
     if species:
@@ -433,6 +440,7 @@ def run(
                 by_parent,
                 resolved,
                 min_margin=min_margin,
+                targeted_panel=targeted_panel,
                 min_subcluster_cells=min_subcluster_cells,
                 species=species,
                 dag=dag,
@@ -473,6 +481,7 @@ def run(
                         donor=_one_donor(adata, donor),
                         model_clusters=None,
                         min_margin=min_margin,
+                        targeted_panel=targeted_panel,
                     )
                 )
                 for parent_id, parent_record in active_parents.items():

@@ -188,3 +188,136 @@ def test_cli_abstain_threshold_wired_to_endpoint() -> None:
     chain = _models(args, parser)
     assert chain is not None
     assert chain.name.abstain_threshold == 0.35
+
+
+def test_url_workflow_can_disable_abstain_threshold(monkeypatch) -> None:
+    from annotuneagent.decide import SYSTEM_NAME, fetch_name
+    from annotuneagent.workflow.models import TaskEndpoint, _invoke, _parse_name
+
+    payload = {"dictionary_hits": [{"name": "T cell"}]}
+    probs = [
+        {"token": '{"action":"'},
+        {
+            "token": "re",
+            "top_logprobs": [
+                {"token": "re", "logprob": -0.6},
+                {"token": "esc", "logprob": -0.8},
+            ],
+        },
+    ]
+    monkeypatch.setattr(
+        local_lora, "complete_url", lambda *a, **kw: '{"action":"retest","names":["T cell"]}'
+    )
+    monkeypatch.setattr(local_lora, "last_call", lambda: {"completion_probabilities": probs})
+    for threshold, expected in [(None, "retest"), (0.5, "escalate")]:
+        decision, error = _invoke(
+            TaskEndpoint(url="http://unused", abstain_threshold=threshold),
+            payload,
+            fetch_name,
+            _parse_name,
+            SYSTEM_NAME,
+            "name",
+        )
+        assert error is None
+        assert decision.action == expected
+
+
+def test_cli_targeted_panel_changes_scores(tmp_path) -> None:
+    import json
+
+    from annotuneagent.cli import main
+
+    data = ad.AnnData(
+        X=np.array([[3.0, 3.0, 0.0, 0.0]] * 30 + [[0.0, 0.0, 3.0, 3.0]] * 30),
+        obs={"leiden": ["0"] * 30 + ["1"] * 30},
+    )
+    data.var_names = ["A", "B", "C", "D"]
+    data.uns["log1p"] = {"base": None}
+    source = tmp_path / "input.h5ad"
+    with ad.settings.override(allow_write_nullable_strings=True):
+        data.write_h5ad(source)
+    hypotheses = tmp_path / "hypotheses.json"
+    hypotheses.write_text(
+        json.dumps(
+            [
+                {"name": "first", "positive": ["A", "B", "missing1", "missing2"]},
+                {"name": "second", "positive": ["C", "D"]},
+            ]
+        )
+    )
+    scores = []
+    for targeted in (False, True):
+        output = tmp_path / f"report_{targeted}.json"
+        args = [
+            "--input",
+            str(source),
+            "--output",
+            str(output),
+            "--cluster-key",
+            "leiden",
+            "--hypotheses",
+            str(hypotheses),
+        ]
+        if targeted:
+            args.append("--targeted-panel")
+        assert main(args) == 0
+        record = next(r for r in json.loads(output.read_text())["records"] if r["cluster"] == "0")
+        scores.append(next(r["score"] for r in record["ranking"] if r["name"] == "first"))
+    assert scores[0] > 0
+    assert scores[1] == 2 * scores[0]
+
+
+def test_targeted_panel_scores_split_children() -> None:
+    from annotuneagent.workflow.subcluster import SUBCLUSTER_KEY, _annotate_split_children
+
+    data = ad.AnnData(
+        X=np.array([[3.0, 3.0, 0.0]] * 10 + [[0.0, 0.0, 3.0]] * 10 + [[0.0, 0.0, 2.0]] * 20),
+        obs={"leiden": ["0"] * 20 + ["1"] * 20},
+    )
+    data.var_names = ["A", "B", "C"]
+    data.uns["log1p"] = {"base": None}
+    part = data[:20].copy()
+    part.obs[SUBCLUSTER_KEY] = ["0"] * 10 + ["1"] * 10
+    hypotheses = [Hypothesis("first", ("A", "B", "missing1", "missing2"))]
+    scores = []
+    for targeted in (False, True):
+        records = _annotate_split_children(
+            data, "leiden", part, hypotheses, 0.15, targeted_panel=targeted
+        )
+        scores.append(records[0]["ranking"][0]["score"])
+    assert scores[0] > 0
+    assert scores[1] == 2 * scores[0]
+
+
+def test_workflow_alias_marker_validation_and_plot(tmp_path) -> None:
+    from annotuneagent.workflow import run
+
+    data = ad.AnnData(
+        X=np.array([[3.0, 3.0, 0.0, 0.0]] * 30 + [[0.0, 0.0, 3.0, 3.0]] * 30),
+        obs={"leiden": ["0"] * 30 + ["1"] * 30},
+    )
+    data.var_names = ["IGJ", "MZB1", "CD3D", "CD3E"]
+    data.uns["log1p"] = {"base": None}
+    path = tmp_path / "markers.pdf"
+    report = run(
+        data,
+        "leiden",
+        species="human",
+        subcluster=False,
+        dotplot_path=path,
+        hypotheses=[
+            Hypothesis("plasma cell", ("JCHAIN", "MZB1")),
+            Hypothesis("T cell", ("CD3D", "CD3E")),
+        ],
+    )
+    assert path.is_file()
+    assert set(data.obs.loc[data.obs["leiden"] == "0", "annotune_label"]) == {"plasma cell"}
+    from annotuneagent.marker_plot import select_marker_panels
+
+    panels, checks, status = select_marker_panels(data, "annotune_label", "human", None)
+    row = next(r for r in checks["plasma cell"] if r["gene"] == "JCHAIN")
+    assert row["measured_gene"] == "IGJ"
+    assert row["selected"] is True
+    assert "IGJ" in panels["plasma cell"]
+    assert status["plasma cell"] == "selected"
+    assert report["records"][0]["final_reason"] != "no_marker_passed"
