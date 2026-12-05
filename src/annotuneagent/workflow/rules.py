@@ -217,10 +217,7 @@ def settle_cluster(
         and int(check.get("proposal_support") or 0) >= 1  # type: ignore[call-overload]
         and (
             str(check.get("reason") or "") != "conflict"
-            or (
-                check.get("severe_negative") is False
-                and int(check.get("proposal_support") or 0) >= 2  # type: ignore[call-overload]
-            )
+            or check.get("severe_negative") is False
         )
     ):
         # Preserve a v10.1 model call that has verified marker support (incl. low_pos)
@@ -279,7 +276,7 @@ def _choose_label(
                 severe_neg = check.get("severe_negative", True)
                 if (
                     severe_neg is False
-                    and prop_support >= 2
+                    and prop_support >= 1
                     and (ontology_names is None or model_name in ontology_names)
                 ):
                     raw_negs = check.get("negative_genes")

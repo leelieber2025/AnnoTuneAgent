@@ -17,6 +17,7 @@ from typing import Any
 
 from .. import decide as _decide
 from ..decide import (
+    DEFAULT_ABSTAIN_THRESHOLD,
     SYSTEM_NAME,
     Decision,
     action_logit_margin,
@@ -55,7 +56,7 @@ class TaskEndpoint:
     base: str = ""
     tokenizer: str | None = None
     server: str | None = None
-    abstain_threshold: float | None = None
+    abstain_threshold: float | None = DEFAULT_ABSTAIN_THRESHOLD
 
 
 @dataclass(frozen=True)

@@ -770,6 +770,9 @@ def apply_abstain_threshold(
     return decision
 
 
+DEFAULT_ABSTAIN_THRESHOLD = 0.5
+
+
 def fetch_name(
     url: str,
     payload: dict[str, object],
@@ -778,7 +781,7 @@ def fetch_name(
     maxlen: int = DEFAULT_NAME_MAXLEN,
     tokenizer: str | None = None,
     system: str | None = None,
-    abstain_threshold: float | None = None,
+    abstain_threshold: float | None = DEFAULT_ABSTAIN_THRESHOLD,
 ) -> Decision:
     """Name task on ``/completion``. One adapter is enabled for this request."""
     from .local_lora import complete_url, last_call

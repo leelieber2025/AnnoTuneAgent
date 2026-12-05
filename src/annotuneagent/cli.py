@@ -14,6 +14,7 @@ from pathlib import Path
 
 import scanpy as sc
 
+from .decide import DEFAULT_ABSTAIN_THRESHOLD
 from .evaluate import evaluate
 from .hypotheses import Hypothesis
 from .local_lora import packaged_tokenizer
@@ -36,7 +37,7 @@ def _endpoint(
     maxlen: int,
     tokenizer: str | None,
     server: str | None,
-    abstain_threshold: float | None = None,
+    abstain_threshold: float | None = DEFAULT_ABSTAIN_THRESHOLD,
 ) -> TaskEndpoint:
     return TaskEndpoint(
         url=url,
@@ -262,8 +263,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--abstain-threshold",
         type=float,
-        default=None,
-        help="override retest to escalate when action logit margin is below this threshold",
+        default=DEFAULT_ABSTAIN_THRESHOLD,
+        help="override retest to escalate when action logit margin is below this threshold (default: 0.5)",
     )
     parser.add_argument("--name-adapter", help="name LoRA GGUF loaded on the base")
     parser.add_argument(
