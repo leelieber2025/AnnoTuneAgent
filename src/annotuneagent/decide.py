@@ -872,11 +872,7 @@ def check_proposal(
 
     def support_info(item: Hypothesis) -> tuple[str, int, bool, list[str]]:
         pos_genes = list(dict.fromkeys((*item.positive, *item.support)))
-        rows = [
-            resolved_measurements[gene]
-            for gene in pos_genes
-            if gene in resolved_measurements
-        ]
+        rows = [resolved_measurements[gene] for gene in pos_genes if gene in resolved_measurements]
         support = trial_support(rows, list(item.negative), resolved_measurements)
         n_sup = int(support["n_positive_supported_detected"])
         n_low = int(support["n_positive_low_specific"])

@@ -138,7 +138,6 @@ def test_retest_stays_on_the_cluster_that_asked_for_it():
             return Decision("retest", ("TypeExtra",))
         return Decision("escalate")
 
-
     shared = [
         Hypothesis("TypeA", positive=("A",)),
         Hypothesis("TypeB", positive=("B",)),
@@ -394,7 +393,6 @@ def test_undetected_nk_call_keeps_the_marker_and_its_genes():
             return Decision("escalate")
         assert "NK cell" not in {item["name"] for item in payload["dictionary_hits"]}
         return Decision("retest", ("NK cell",))
-
 
     names = ["sensory neuron", "myelinating Schwann cell", "NK cell"]
     report = run(
@@ -809,7 +807,6 @@ def test_model_retest_uses_training_payload_and_writes_the_name():
         assert "dictionary_hits" in payload
         return Decision("retest", ("CD4 T",))
 
-
     shared = [
         Hypothesis("CD8 T", positive=("CD3E", "CD8A"), negative=("CD4",)),
         Hypothesis("CD4 T", positive=("CD3E", "CD4"), negative=("CD8A",)),
@@ -839,7 +836,6 @@ def test_name_and_ml_both_run_with_their_own_payloads():
         calls.append(("name", "marker" in payload, "dictionary_hits" in payload))
         return Decision("retest", ("CD8 T",))
 
-
     shared = [
         Hypothesis("CD8 T", positive=("CD3E", "CD8A"), negative=("CD4",)),
         Hypothesis("CD4 T", positive=("CD3E", "CD4"), negative=("CD8A",)),
@@ -864,7 +860,6 @@ def test_unmapped_name_with_a_failed_marker_score_is_not_written():
 
     def name(_payload):
         return Decision("retest", ("CD8 T",))
-
 
     report = run(
         adata,
@@ -893,7 +888,6 @@ def test_agreed_models_keep_a_name_when_no_panel_is_on():
     def name(_payload):
         return Decision("retest", ("B cell",))
 
-
     report = run(
         adata,
         "leiden",
@@ -914,7 +908,6 @@ def test_name_ml_disagreement_writes_the_model_name_with_a_hint():
 
     def name(_payload):
         return Decision("retest", ("CD4 T",))
-
 
     report = run(
         adata,
@@ -1401,9 +1394,7 @@ def test_endothelial_pericyte_split_leaves_double_positive_cells_unlabeled(monke
         part.obs[wf.SUBCLUSTER_KEY] = np.array(["0"] * 55 + ["1"] * (part.n_obs - 55))
         return True
 
-    def fake_annotate(
-        adata, cluster_key, hypotheses, min_margin, clusters=None
-    ):
+    def fake_annotate(adata, cluster_key, hypotheses, min_margin, clusters=None):
         if cluster_key == wf._SPLIT_SCORE_KEY:
             names = {"split:0": "endothelial cell", "split:1": "pericyte"}
             ids = list(clusters) if clusters is not None else list(names)
@@ -1505,9 +1496,7 @@ def test_mural_child_stays_unlabeled_when_both_programs_are_specific(monkeypatch
     hyps = hypotheses_from_names(["endothelial cell", "pericyte", "smooth muscle cell"], "mouse")
     part = adata[:80].copy()
     part.obs[wf.SUBCLUSTER_KEY] = np.array(["0"] * 40 + ["1"] * 40)
-    sibling = {
-        row["cluster"]: row for row in wf._annotate(part, wf.SUBCLUSTER_KEY, hyps, 0.15)
-    }
+    sibling = {row["cluster"]: row for row in wf._annotate(part, wf.SUBCLUSTER_KEY, hyps, 0.15)}
     assert _program(sibling["0"], "pericyte") is False
     assert _program(sibling["0"], "smooth muscle cell") is True
     report = run(
@@ -2358,7 +2347,6 @@ def test_name_and_ml_are_called():
     def name(_payload):
         calls.append("name")
         return Decision("retest", ("CD4 T",))
-
 
     report = run(
         adata,

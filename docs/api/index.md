@@ -33,6 +33,4 @@ The public API is the names below and `annotuneagent.__version__`.
    local_server
    ModelChain
    TaskEndpoint
-   fit_ranker
-   conformal_quantile
 ```

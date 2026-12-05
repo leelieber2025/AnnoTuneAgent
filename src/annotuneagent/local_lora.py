@@ -784,9 +784,7 @@ def _loaded_servers() -> list[dict]:
         if not _health_ok(url):
             continue
         names = [part for value in _all_args(argv, "--lora") for part in value.split(",") if part]
-        if len(names) == 1 and "name" in set(
-            re.split(r"[^a-z0-9]+", Path(names[0]).name.lower())
-        ):
+        if len(names) == 1 and "name" in set(re.split(r"[^a-z0-9]+", Path(names[0]).name.lower())):
             adapters = {"name": names[0]}
         else:
             adapters = {}

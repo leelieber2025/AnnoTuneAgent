@@ -16,13 +16,16 @@ name-model result. The check rule then keeps that name, replaces it, or drops
 it. The marker score can still name the cluster when the check drops the
 proposal. A cluster can stay unnamed. Clusters with the same title are merged.
 
-The name model is one merged Q6_K GGUF, `Qwen3.5-4B-annotune-v10.1-name.Q6_K.gguf`.
+The name model is one merged Q6_K GGUF, `Qwen3.5-4B-annotune-v10.2-name.Q6_K.gguf`.
 It runs locally and copies
 a name from the marker dictionary hits (`dictionary_hits`). The check is a
 fixed rule. A positive marker supports a type when its log fold change is above
 0.5 and it is detected in at least 25% of the cluster. A negative marker
-blocks a type only when it is that common and its log fold change is at least
-1. The proposal stays when at least two markers support it and none block it.
+blocks a type when it is that common, its log fold change is at least 1, and
+it is higher inside the cluster than outside. A moderate negative keeps the
+model name when at least one marker supports it. A severe negative
+(`pct_in` at least 0.50 and log fold change at least 2) drops it.
+The proposal stays when at least two regular markers support it and none block it.
 It is replaced only when it is not supported and exactly one other candidate
 is.
 

@@ -334,9 +334,7 @@ def run(
                 part = adata[mask].copy()
                 if not _subcluster(part):
                     continue
-                child_records = _annotate_split_children(
-                    adata, cluster_key, part, kept, min_margin
-                )
+                child_records = _annotate_split_children(adata, cluster_key, part, kept, min_margin)
                 for child in child_records:
                     child["parent"] = str(record["cluster"])
                     child["cluster"] = f"{record['cluster']}.{child['cluster']}"

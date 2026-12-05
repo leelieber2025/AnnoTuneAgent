@@ -154,9 +154,7 @@ def settle_cluster(
         and _mixed_programs(ranking, species, dag, label_map)
     )
     unanimous = bool(
-        marker
-        and name
-        and (marker == name or _same_lineage(marker, name, species, dag, label_map))
+        marker and name and (marker == name or _same_lineage(marker, name, species, dag, label_map))
     )
     if mixed and not unanimous:
         label = None
@@ -215,10 +213,7 @@ def settle_cluster(
         check is not None
         and name
         and int(check.get("proposal_support") or 0) >= 1  # type: ignore[call-overload]
-        and (
-            str(check.get("reason") or "") != "conflict"
-            or check.get("severe_negative") is False
-        )
+        and (str(check.get("reason") or "") != "conflict" or check.get("severe_negative") is False)
     ):
         # Preserve a v10.1 model call that has verified marker support (incl. low_pos)
         # even when sparse/snRNA detection falls below the 50% majority panel cut.

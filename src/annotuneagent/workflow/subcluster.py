@@ -392,9 +392,7 @@ def _split_lineage_disagreements(
             continue
         if int(part.obs[SUBCLUSTER_KEY].astype(str).nunique()) > 2:
             continue
-        child_records = _annotate_split_children(
-            adata, cluster_key, part, kept, min_margin
-        )
+        child_records = _annotate_split_children(adata, cluster_key, part, kept, min_margin)
         pair = _endothelial_pericyte_calls(name, other)
         if pair:
             for row in child_records:
