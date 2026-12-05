@@ -67,8 +67,18 @@ def _in_matrix(
     """
     kept: list[Hypothesis] = []
     dropped: list[dict[str, object]] = []
+    all_genes = list(
+        dict.fromkeys(
+            gene
+            for item in hypotheses
+            for gene in (*item.positive, *item.support, *item.requires_any)
+        )
+    )
+    from ..evidence import resolve_gene_aliases
+
+    alias_map = resolve_gene_aliases(all_genes, var_names)
     for item in hypotheses:
-        positives = tuple(gene for gene in item.positive if gene in var_names)
+        positives = tuple(gene for gene in item.positive if gene in alias_map)
         if not positives:
             dropped.append(
                 {
@@ -81,7 +91,7 @@ def _in_matrix(
         # Absent positives stay on the hypothesis and score 0, so a short
         # measured subset cannot use the mean of only the genes that exist.
         # Absent negatives also stay so panel definitions match the dictionary.
-        support = tuple(gene for gene in item.support if gene in var_names)
+        support = tuple(gene for gene in item.support if gene in alias_map)
         if support == item.support:
             kept.append(item)
         else:

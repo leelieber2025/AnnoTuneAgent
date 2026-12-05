@@ -9,13 +9,7 @@ from collections.abc import Collection
 
 from anndata import AnnData
 
-from .arbitrate import (
-    DEFAULT_MIN_MARGIN,
-    TARGETED_PANEL_MAX_GENES,
-    TARGETED_PANEL_MIN_GENES,
-    arbitrate,
-    score_hypothesis,
-)
+from .arbitrate import DEFAULT_MIN_MARGIN, arbitrate, score_hypothesis
 from .evidence import (
     GeneEvidence,
     cluster_ids,
@@ -30,7 +24,7 @@ from .hypotheses import Hypothesis
 
 
 def _absent_gene(name: str) -> GeneEvidence:
-    return GeneEvidence(name, "positive", 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, False)
+    return GeneEvidence(name, "positive", 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, False, measured=False)
 
 
 def annotate(
@@ -40,6 +34,7 @@ def annotate(
     *,
     min_margin: float = DEFAULT_MIN_MARGIN,
     clusters: Collection[str] | None = None,
+    targeted_panel: bool = False,
 ) -> list[dict[str, object]]:
     """Score each cluster against ``hypotheses`` and return one record per cluster.
 
@@ -111,7 +106,6 @@ def annotate(
                     for gene in hypothesis.requires_any
                     if gene in cluster_stats
                 ]
-            is_targeted = TARGETED_PANEL_MIN_GENES <= adata.n_vars < TARGETED_PANEL_MAX_GENES
             scored.append(
                 score_hypothesis(
                     hypothesis,
@@ -119,7 +113,7 @@ def annotate(
                     negative,
                     support,
                     required,
-                    targeted_panel=is_targeted,
+                    targeted_panel=targeted_panel,
                 )
             )
         records.append(

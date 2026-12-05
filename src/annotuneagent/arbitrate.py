@@ -12,10 +12,6 @@ from .hypotheses import Hypothesis
 
 # Score gap below this refuses a hard label.
 DEFAULT_MIN_MARGIN = 0.15
-# Matrices with 100..5000 genes are treated as targeted panels (e.g. Xenium/CosMx/MERSCOPE)
-# where unmeasured positive markers should not halve a cell type's score.
-TARGETED_PANEL_MIN_GENES = 100
-TARGETED_PANEL_MAX_GENES = 5000
 # One opposing gene weighs a quarter of one positive gene. Negatives are a reference.
 # A fired negative still refuses a hard marker label; this weight only changes rank.
 NEGATIVE_REFERENCE_WEIGHT = 0.25
@@ -65,7 +61,7 @@ def score_hypothesis(
     # artificially cap a valid panel.
     parts = [_capped_positive(gene) for gene in positive]
     if targeted_panel and parts:
-        measured = sum(1 for gene in positive if gene.expressed)
+        measured = sum(1 for gene in positive if gene.measured)
         denom = max(2, measured) if measured > 0 else len(parts)
     else:
         denom = len(parts)

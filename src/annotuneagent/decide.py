@@ -24,7 +24,7 @@ from typing import Any
 import numpy as np
 from scipy import sparse
 
-from .evidence import NEGATIVE_PRESENT_PCT
+from .evidence import NEGATIVE_PRESENT_PCT, resolve_gene_aliases
 from .hypotheses import Hypothesis
 
 SCHEMA_VERSION = "v10.1"
@@ -332,7 +332,23 @@ def ranked_payload(
     """v10 name-model user payload from Wilcoxon-ordered genes and detection rates."""
     del stage, previous, source
     by_gene = dict(order) if all_logfc is None else dict(all_logfc)
-    out_map = {} if pct_out is None else pct_out
+    pct_map = dict(pct)
+    out_map = {} if pct_out is None else dict(pct_out)
+    declared = list(
+        dict.fromkeys(
+            gene
+            for item in hypotheses
+            for gene in (*item.positive, *item.support, *item.negative, *item.requires_any)
+        )
+    )
+    for canon, actual in resolve_gene_aliases(declared, set(by_gene)).items():
+        if canon != actual:
+            by_gene[canon] = by_gene[actual]
+            if actual in pct_map:
+                pct_map[canon] = pct_map[actual]
+            if actual in out_map:
+                out_map[canon] = out_map[actual]
+    pct = pct_map
 
     top_genes: list[dict[str, object]] = [
         _fmt_gene(gene, change, pct.get(gene, 0.0), out_map.get(gene, 0.0))
@@ -839,9 +855,26 @@ def check_proposal(
     for item in hypotheses:
         by_name.setdefault(item.name, item)
 
+    declared = list(
+        dict.fromkeys(
+            gene
+            for item in by_name.values()
+            for gene in (*item.positive, *item.support, *item.negative)
+        )
+    )
+    resolved_measurements = dict(measurements)
+    for canon, actual in resolve_gene_aliases(declared, set(resolved_measurements)).items():
+        if canon != actual:
+            resolved_measurements[canon] = resolved_measurements[actual]
+
     def support_info(item: Hypothesis) -> tuple[str, int, bool, list[str]]:
-        rows = [measurements[gene] for gene in item.positive if gene in measurements]
-        support = trial_support(rows, list(item.negative), measurements)
+        pos_genes = list(dict.fromkeys((*item.positive, *item.support)))
+        rows = [
+            resolved_measurements[gene]
+            for gene in pos_genes
+            if gene in resolved_measurements
+        ]
+        support = trial_support(rows, list(item.negative), resolved_measurements)
         n_sup = int(support["n_positive_supported_detected"])
         n_low = int(support["n_positive_low_specific"])
         # Strict clean agreement still requires >=2 regular positive markers (so 88/12

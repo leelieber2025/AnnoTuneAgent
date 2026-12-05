@@ -1,40 +1,103 @@
-"""Tests for Phase 3 engineering upgrades: targeted panel, gene aliases, evaluate, auto-tissue, concurrent HTTP."""
+"""Tests for Phase 3 engineering upgrades & bugfixes: targeted panel, gene aliases, evaluate, auto-tissue, check_proposal support, thread-safe last_call, CLI abstain_threshold."""
 
 from __future__ import annotations
+
+import argparse
+import threading
+from types import SimpleNamespace
 
 import anndata as ad
 import numpy as np
 import pandas as pd
 
+from annotuneagent import local_lora
 from annotuneagent.annotate import annotate
 from annotuneagent.arbitrate import score_hypothesis
+from annotuneagent.cli import _models
+from annotuneagent.decide import check_proposal, ranked_payload
 from annotuneagent.evaluate import evaluate
 from annotuneagent.evidence import GeneEvidence, resolve_gene_aliases
 from annotuneagent.hypotheses import Hypothesis
 from annotuneagent.workflow import suggest_tissues
+from annotuneagent.workflow.subcluster import _in_matrix
 
 
-def test_targeted_panel_scoring_normalizes_by_measured_positives() -> None:
+def test_targeted_panel_scoring_uses_measured_not_expressed() -> None:
     hyp = Hypothesis("T cell", ("CD3D", "CD3E", "CD3G", "TRAC"), ())
-    pos = [
-        GeneEvidence("CD3D", "positive", 0.8, 0.05, 3.0, 0.1, 2.0, 0.001, True),
-        GeneEvidence("CD3E", "positive", 0.8, 0.05, 3.0, 0.1, 2.0, 0.001, True),
-        GeneEvidence("CD3G", "positive", 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, False),
-        GeneEvidence("TRAC", "positive", 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, False),
+    # 2 measured positive + 2 unmeasured (measured=False)
+    unmeasured_pos = [
+        GeneEvidence("CD3D", "positive", 0.8, 0.05, 3.0, 0.1, 2.0, 0.001, True, measured=True),
+        GeneEvidence("CD3E", "positive", 0.8, 0.05, 3.0, 0.1, 2.0, 0.001, True, measured=True),
+        GeneEvidence("CD3G", "positive", 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, False, measured=False),
+        GeneEvidence("TRAC", "positive", 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, False, measured=False),
     ]
-    full = score_hypothesis(hyp, pos, [], targeted_panel=False)
-    targeted = score_hypothesis(hyp, pos, [], targeted_panel=True)
-    assert full.score == 1.0
-    assert targeted.score == 2.0
+    assert score_hypothesis(hyp, unmeasured_pos, [], targeted_panel=False).score == 1.0
+    assert score_hypothesis(hyp, unmeasured_pos, [], targeted_panel=True).score == 2.0
+
+    # 4 measured genes (2 positive logfc=2.0, 2 negative logfc=-2.0): must NOT inflate score
+    all_measured = [
+        GeneEvidence("CD3D", "positive", 0.8, 0.05, 3.0, 0.1, 2.0, 0.001, True, measured=True),
+        GeneEvidence("CD3E", "positive", 0.8, 0.05, 3.0, 0.1, 2.0, 0.001, True, measured=True),
+        GeneEvidence("CD3G", "positive", 0.05, 0.5, 0.1, 2.0, -2.0, 0.001, False, measured=True),
+        GeneEvidence("TRAC", "positive", 0.05, 0.5, 0.1, 2.0, -2.0, 0.001, False, measured=True),
+    ]
+    assert score_hypothesis(hyp, all_measured, [], targeted_panel=False).score == 1.0
+    assert score_hypothesis(hyp, all_measured, [], targeted_panel=True).score == 1.0
 
 
-def test_gene_alias_fallback_resolves_legacy_symbols() -> None:
+def test_check_proposal_counts_support_genes_consistently_with_payload() -> None:
+    hyp = Hypothesis("cellA", ("A",), ("N",), support=("B",))
+    measurements = {
+        "A": {"logfc": 2.0, "pct_in": 0.7, "pct_out": 0.05},
+        "B": {"logfc": 2.0, "pct_in": 0.7, "pct_out": 0.05},
+        "N": {"logfc": 1.5, "pct_in": 0.3, "pct_out": 0.05},
+    }
+    payload = ranked_payload(
+        [("A", 2.0), ("B", 2.0), ("N", 1.5)],
+        {"A": 0.7, "B": 0.7, "N": 0.3},
+        [hyp],
+        pct_out={"A": 0.05, "B": 0.05, "N": 0.05},
+        all_logfc={"A": 2.0, "B": 2.0, "N": 1.5},
+    )
+    assert payload["dictionary_hits"][0]["pos_hit"] == ["A", "B"]  # type: ignore[index]
+    check = check_proposal("cellA", [hyp], measurements)
+    assert check["proposal_support"] == 2
+    assert check["reason"] == "conflict"
+    assert check["severe_negative"] is False
+
+
+def test_gene_alias_fallback_end_to_end_across_workflow_and_decide() -> None:
     present = {"IGJ", "MZB1", "CD3D"}
-    resolved = resolve_gene_aliases(["JCHAIN", "MZB1", "MISSING"], present)
-    assert resolved == {"JCHAIN": "IGJ", "MZB1": "MZB1"}
-
-    # Canonical symbol takes precedence when both are present
+    assert resolve_gene_aliases(["JCHAIN", "MZB1", "MISSING"], present) == {
+        "JCHAIN": "IGJ",
+        "MZB1": "MZB1",
+    }
     assert resolve_gene_aliases(["JCHAIN"], {"JCHAIN", "IGJ"}) == {"JCHAIN": "JCHAIN"}
+
+    # _in_matrix keeps hypothesis whose only positive marker is present via alias
+    hyp_plasma = Hypothesis("plasma cell", ("JCHAIN",), ("CD3D",))
+    kept, dropped = _in_matrix([hyp_plasma], {"IGJ", "CD3D"})
+    assert len(kept) == 1
+    assert dropped == []
+
+    # ranked_payload & check_proposal resolve alias in measurements
+    measurements = {
+        "IGJ": {"logfc": 2.5, "pct_in": 0.8, "pct_out": 0.05},
+        "MZB1": {"logfc": 2.2, "pct_in": 0.75, "pct_out": 0.05},
+        "CD3D": {"logfc": -1.0, "pct_in": 0.02, "pct_out": 0.5},
+    }
+    hyp_two = Hypothesis("plasma cell", ("JCHAIN", "MZB1"), ("CD3D",))
+    payload = ranked_payload(
+        [("IGJ", 2.5), ("MZB1", 2.2)],
+        {"IGJ": 0.8, "MZB1": 0.75, "CD3D": 0.02},
+        [hyp_two],
+        pct_out={"IGJ": 0.05, "MZB1": 0.05, "CD3D": 0.5},
+        all_logfc={"IGJ": 2.5, "MZB1": 2.2, "CD3D": -1.0},
+    )
+    assert payload["dictionary_hits"][0]["pos_hit"] == ["JCHAIN", "MZB1"]  # type: ignore[index]
+    check = check_proposal("plasma cell", [hyp_two], measurements)
+    assert check["proposal_support"] == 2
+    assert check["reason"] == "agree"
 
     # End-to-end in annotate()
     rng = np.random.default_rng(0)
@@ -93,3 +156,35 @@ def test_suggest_tissues_detects_organ_markers() -> None:
     )
     assert "lung" in suggest_tissues(adata, "human")
     assert suggest_tissues(adata, None) == []
+
+
+def test_last_call_is_thread_local() -> None:
+    results: dict[str, int] = {}
+    barrier = threading.Barrier(2)
+
+    def worker(name: str, val: int) -> None:
+        local_lora._LAST.value = {"tokens": val}
+        barrier.wait()
+        results[name] = local_lora.last_call()["tokens"]
+
+    t1 = threading.Thread(target=worker, args=("a", 111))
+    t2 = threading.Thread(target=worker, args=("b", 222))
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+    assert results == {"a": 111, "b": 222}
+
+
+def test_cli_abstain_threshold_wired_to_endpoint() -> None:
+    parser = argparse.ArgumentParser()
+    args = SimpleNamespace(
+        name_url="http://127.0.0.1:8080",
+        name_adapter=None,
+        base=None,
+        server=None,
+        abstain_threshold=0.35,
+    )
+    chain = _models(args, parser)
+    assert chain is not None
+    assert chain.name.abstain_threshold == 0.35

@@ -19,6 +19,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -43,7 +44,7 @@ _DEFAULT_SERVICE = "http://127.0.0.1:8080"
 _DEFAULT_TIMEOUT = 600
 _SERVER: dict | None = None
 _ADAPTER_IDS: dict[str, dict[str, int]] = {}
-_LAST: dict = {}
+_LAST = threading.local()
 _TOKENIZERS: dict = {}
 
 
@@ -186,7 +187,7 @@ def _adapter_ids(url: str) -> dict[str, int]:
 
 
 def last_call() -> dict:
-    return dict(_LAST)
+    return dict(getattr(_LAST, "value", {}))
 
 
 def packaged_tokenizer() -> str:
@@ -383,8 +384,7 @@ def complete(
         text, evaluated, predicted, probs = _completion(
             runtime["url"], prompt, scales, grammar=grammar, n_probs=n_probs
         )
-    global _LAST
-    _LAST = {
+    _LAST.value = {
         "task": task,
         "lora": scales,
         "tokens": tokens,
@@ -422,8 +422,7 @@ def complete_url(
     text, evaluated, predicted, probs = _completion(
         url, prompt, scales, timeout=timeout, grammar=grammar, n_probs=n_probs
     )
-    global _LAST
-    _LAST = {
+    _LAST.value = {
         "task": task,
         "lora": scales,
         "tokens": tokens,

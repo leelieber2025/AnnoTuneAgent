@@ -144,6 +144,7 @@ class GeneEvidence:
     logfc: float
     pvalue: float | None
     expressed: bool
+    measured: bool = True
 
     def as_dict(self) -> dict[str, object]:
         return {

@@ -36,9 +36,16 @@ def _endpoint(
     maxlen: int,
     tokenizer: str | None,
     server: str | None,
+    abstain_threshold: float | None = None,
 ) -> TaskEndpoint:
     return TaskEndpoint(
-        url=url, adapter=adapter, base=base, maxlen=maxlen, tokenizer=tokenizer, server=server
+        url=url,
+        adapter=adapter,
+        base=base,
+        maxlen=maxlen,
+        tokenizer=tokenizer,
+        server=server,
+        abstain_threshold=abstain_threshold,
     )
 
 
@@ -51,7 +58,15 @@ def _models(args, parser) -> ModelChain | None:
         return None
     if args.base and not any(specified):
         return ModelChain(
-            name=_endpoint(None, None, args.base, 3072, packaged_tokenizer(), args.server),
+            name=_endpoint(
+                None,
+                None,
+                args.base,
+                3072,
+                packaged_tokenizer(),
+                args.server,
+                args.abstain_threshold,
+            ),
         )
     if args.name_adapter:
         if args.name_url:
@@ -66,6 +81,7 @@ def _models(args, parser) -> ModelChain | None:
             3072,
             packaged_tokenizer(),
             args.server,
+            args.abstain_threshold,
         ),
     )
 
@@ -243,6 +259,12 @@ def main(argv: list[str] | None = None) -> int:
         help="server root, default http://127.0.0.1:8080; reuse requires matching GGUF and adapters",
     )
     parser.add_argument("--name-url", help="name adapter server root")
+    parser.add_argument(
+        "--abstain-threshold",
+        type=float,
+        default=None,
+        help="override retest to escalate when action logit margin is below this threshold",
+    )
     parser.add_argument("--name-adapter", help="name LoRA GGUF loaded on the base")
     parser.add_argument(
         "--base",
