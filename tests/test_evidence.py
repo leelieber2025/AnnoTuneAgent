@@ -1,3 +1,5 @@
+from itertools import pairwise
+
 import numpy as np
 import pytest
 from anndata import AnnData
@@ -60,7 +62,7 @@ def test_nnz_edges_balance_stored_counts():
     indptr = np.zeros(lengths.size + 1, dtype=np.int64)
     indptr[1:] = np.cumsum(lengths)
     edges = _nnz_edges(indptr, workers=4)
-    counts = [int(indptr[stop] - indptr[start]) for start, stop in zip(edges, edges[1:])]
+    counts = [int(indptr[stop] - indptr[start]) for start, stop in pairwise(edges)]
     equal = [int(indptr[(index + 1) * 25] - indptr[index * 25]) for index in range(4)]
     assert edges[0] == 0 and edges[-1] == 100
     assert sum(counts) == int(indptr[-1])
