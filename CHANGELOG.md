@@ -8,17 +8,17 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
-- Sparse cluster sums are taken on CSC columns split by stored counts. The thread count respects `OMP_THREAD_LIMIT`, and the sum does not depend on how many threads run.
-- A name of mature NK T cell is written when that panel is specific and the NK leads lack `Ncr1` and `KLRF1`. `Ncr1` or `KLRF1` still leaves the cluster unlabeled.
-- `immature neutrophil` is written when the name model abstains, its panel is specific, and the neutrophil leads lack `Retnlg`, `Ly6g`, `FCGR3B`, and `CXCR2`.
-- `cluster_choices` omits a parent that already split, a low-quality cluster, and a second name with no positive program of its own.
-- A kNN hint for a cluster with two supported names requires a neighbor share of 0.75.
+- Multithread sparse cluster sums. Columns are split by stored counts, and `OMP_THREAD_LIMIT` caps the threads.
+- Write mature NK T cell when that panel is specific and the NK leads have no `Ncr1` or `KLRF1`.
+- Write immature neutrophil when the model abstains and mature neutrophil genes are absent.
+- Omit closed clusters and unsupported names from `cluster_choices`.
+- Require kNN share 0.75 when two names are supported.
 
 ### Fixed
 
-- Preserve `abstain_threshold=None` in URL model workflows to disable calibration.
-- Wire `targeted_panel=True` / `--targeted-panel` through workflow scoring, model retests, and subclusters.
-- Resolve gene aliases during final marker validation and plotting; validation records retain the canonical `gene` and report the actual `measured_gene`.
+- Keep `abstain_threshold=None` so URL workflows skip calibration.
+- Pass `targeted_panel` through scoring, retests, and subclusters.
+- Resolve gene aliases in marker validation and dotplots.
 
 ## [0.2.1] - 2026-12-04
 
