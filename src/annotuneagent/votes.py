@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections import Counter
 
-from .evidence import NEGATIVE_MIN_LOGFC, NEGATIVE_PRESENT_PCT
+from .evidence import NEGATIVE_MIN_LOGFC, NEGATIVE_PRESENT_PCT, resolve_gene_aliases
 from .hypotheses import Hypothesis
 
 VIEWS = ("panel", "genes", "subcluster", "neighbors")
@@ -48,17 +48,28 @@ def panel_vote(record: dict) -> str | None:
 
 def gene_vote(hypotheses: list[Hypothesis], logfc: dict[str, float]) -> str | None:
     """Dictionary type whose measured positive markers are relatively high."""
+    if not logfc:
+        return None
+    declared = list(
+        dict.fromkeys(gene for item in hypotheses for gene in (*item.positive, *item.requires_any))
+    )
+    resolved_logfc = dict(logfc)
+    for canon, actual in resolve_gene_aliases(declared, set(resolved_logfc)).items():
+        if canon != actual:
+            resolved_logfc[canon] = resolved_logfc[actual]
     scored: list[tuple[int, float, str]] = []
     for item in hypotheses:
-        if item.requires_any and not any(logfc.get(gene, 0.0) > 0 for gene in item.requires_any):
+        if item.requires_any and not any(
+            resolved_logfc.get(gene, 0.0) > 0 for gene in item.requires_any
+        ):
             continue
-        present = [gene for gene in item.positive if gene in logfc]
-        high = [gene for gene in present if logfc[gene] > 0]
+        present = [gene for gene in item.positive if gene in resolved_logfc]
+        high = [gene for gene in present if resolved_logfc[gene] > 0]
         if not high:
             continue
         if len(present) >= 2 and len(high) < 2:
             continue
-        scored.append((len(high), sum(logfc[gene] for gene in high), item.name))
+        scored.append((len(high), sum(resolved_logfc[gene] for gene in high), item.name))
     if not scored:
         return None
     scored.sort(key=lambda item: (-item[0], -item[1], item[2]))

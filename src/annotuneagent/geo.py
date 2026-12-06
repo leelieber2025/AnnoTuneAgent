@@ -698,13 +698,16 @@ def _read_folder(folder: Path) -> AnnData:
 
 def _read_plain_mtx(folder: Path) -> AnnData:
     """Read an uncompressed 10x directory. Scanpy's mtx reader expects ``.gz``."""
+    import inspect
+
     import numpy as np
     import pandas as pd
     from scipy import io, sparse
 
-    matrix = io.mmread(folder / "matrix.mtx")
+    mmread_kw = {"spmatrix": False} if "spmatrix" in inspect.signature(io.mmread).parameters else {}
+    matrix = io.mmread(folder / "matrix.mtx", **mmread_kw)
     if sparse.issparse(matrix):
-        matrix = matrix.T.tocsr()
+        matrix = sparse.csr_matrix(matrix.T)
     else:
         matrix = np.asarray(matrix).T
     features = folder / "features.tsv"

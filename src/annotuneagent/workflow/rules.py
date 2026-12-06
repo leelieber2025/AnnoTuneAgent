@@ -935,7 +935,7 @@ def _guard_written_label(record: dict, *, species=None, dag=None, label_map=None
     hint is ``weak agreement on {label}``. When no candidate panel is detected
     in the majority, the name is removed and the hint lists the unexplained
     genes. A name the check rule accepted stays, and those genes are still
-    listed. The name also stays when the name model and the ML model are one
+    listed. The name also stays when the name model and the marker score are one
     lineage. The hint still lists those genes, and the reason is
     ``model_agreement``.
     Endothelial cell stays written when the other call is pericyte and the
@@ -1109,14 +1109,14 @@ def _proposal_name(record: dict, step: str):
     """Name from one model. ``rounds`` is the run record. ``proposals`` is the settlement."""
     if record.get("rounds"):
         value = _model_name(record, step)
-        if value in (None, "escalate", "failed", "refuse"):
+        if value in (None, "escalate", "failed"):
             return None
         return str(value)
     for item in record.get("proposals") or []:
         if item.get("source") != step:
             continue
         name = item.get("name")
-        if name in (None, "escalate", "failed", "refuse"):
+        if name in (None, "escalate", "failed"):
             return None
         return str(name)
     return None
@@ -1149,11 +1149,9 @@ def _flag_labels_without_markers(
 
     The name stays written and the record keeps a hint, so it is still queued
     for review. A marker call replaces it when that call passed, or once when
-    it has not been checked, unless the name and ML models already agree on
-    the written name. Agreement yields when the other marker program is
-    specific and the agreed program is not on. Agreement on another lineage
-    replaces a failed name,
-    including one the marker call just failed. A marker call that already
+    it has not been checked, unless the check rule already accepted the written
+    lineage. Agreement yields when the other marker program is
+    specific and the agreed program is not on. A marker call that already
     failed is not tried again. Returns True when a name was replaced.
     """
     blocked = {

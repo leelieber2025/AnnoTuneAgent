@@ -30,6 +30,15 @@ from .prepare import install_hint, prepare, write_h5ad
 from .workflow import ModelChain, TaskEndpoint, dictionary_hypotheses, run
 
 
+def _parse_abstain_threshold(raw: str) -> float | None:
+    if raw.strip().lower() in {"none", "off", "disable", "disabled"}:
+        return None
+    try:
+        return float(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"expected a float or 'none', got {raw!r}") from exc
+
+
 def _endpoint(
     url: str | None,
     adapter: str | None,
@@ -267,9 +276,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--name-url", help="name adapter server root")
     parser.add_argument(
         "--abstain-threshold",
-        type=float,
+        type=_parse_abstain_threshold,
         default=DEFAULT_ABSTAIN_THRESHOLD,
-        help="override retest to escalate when action logit margin is below this threshold (default: 0.5)",
+        help="override retest to escalate when action logit margin is below this threshold, or 'none' to disable (default: 0.5)",
     )
     parser.add_argument("--name-adapter", help="name LoRA GGUF loaded on the base")
     parser.add_argument(

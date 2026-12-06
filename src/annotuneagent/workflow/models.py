@@ -12,7 +12,6 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from .. import decide as _decide
@@ -28,7 +27,6 @@ from ..decide import (
     name_grammar,
     parse_decision,
     rank_measurements,
-    trial_support,
     wilcoxon_order,
 )
 from ..evidence import cluster_mask
@@ -62,35 +60,6 @@ class TaskEndpoint:
 @dataclass(frozen=True)
 class ModelChain:
     name: TaskEndpoint
-
-
-def local_models(
-    root: str | Path, *, url: str | None = None, tokenizer: str | None = None
-) -> ModelChain:
-    """Q6_K base and the name adapter.
-
-    ``url`` is the server root. The default is ``http://127.0.0.1:8080``.
-    A server is reused when its base and name adapter match and its context
-    is at least the requested size. The check reads the process list, or
-    ``/props`` and ``/lora-adapters`` when that list is unavailable. The
-    tokenizer is the one installed with the package.
-    """
-    from ..local_lora import packaged_tokenizer, service_url
-
-    root = Path(root).expanduser().resolve()
-    base = str(root / "base" / "Qwen3.5-4B-base.Q6_K.gguf")
-    chosen = url or service_url()
-    tokenizer = packaged_tokenizer() if tokenizer is None else tokenizer
-
-    return ModelChain(
-        name=TaskEndpoint(
-            adapter=str(root / "lora" / "name/annotune-v10.1-name.lora.f16.gguf"),
-            base=base,
-            maxlen=3072,
-            tokenizer=tokenizer,
-            server=chosen,
-        ),
-    )
 
 
 def _renders_with_tokenizer(models: ModelChain) -> bool:
@@ -224,6 +193,10 @@ def _run_models(
     workers = min(_model_workers(), max(1, len(selected)))
     invoked: dict[int, tuple[Decision | None, Exception | None]] = {}
     if workers > 1:
+        if _renders_with_tokenizer(models):
+            from ..local_lora import load_tokenizer, runtime_tokenizer
+
+            load_tokenizer(models.name.tokenizer or runtime_tokenizer())
         with ThreadPoolExecutor(max_workers=workers) as pool_exec:
             futures = {
                 index: pool_exec.submit(
@@ -377,7 +350,6 @@ def _run_models(
         record["arbitration"] = settled["arbitration"]
         record["final_status"] = settled["final_status"]
         record["final_reason"] = settled["final_reason"]
-        record["ml_trial"] = [] if measurements is None else _trial_for(payload, kept, measurements)
         if settled["arbitration"]:
             arbitration.append(cluster)
         written = settled.get("written_label") or "no label"
@@ -436,20 +408,3 @@ def _invoke(endpoint: TaskEndpoint, payload: dict, fetch, parse, system: str, ta
 
 def _parse_name(text: str, payload: dict):
     return parse_decision(text, hit_names(payload))
-
-
-def _trial_for(payload: dict, hypotheses, measurements: dict[str, dict]) -> list[dict]:
-    by_name = {item.name: item for item in hypotheses}
-    rows = []
-    for hit in payload.get("dictionary_hits") or []:
-        item = by_name.get(str(hit["name"]))
-        if item is None:
-            continue
-        positive = [measurements[gene] for gene in item.positive if gene in measurements]
-        rows.append(
-            {
-                "name": item.name,
-                **trial_support(positive, list(item.negative), measurements),
-            }
-        )
-    return rows

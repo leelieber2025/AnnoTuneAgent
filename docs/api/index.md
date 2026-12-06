@@ -29,7 +29,6 @@ The public API is the names below and `annotuneagent.__version__`.
    suggest_tissues
    tissue_pages
    attach
-   local_models
    local_server
    ModelChain
    TaskEndpoint

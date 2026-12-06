@@ -62,12 +62,13 @@ scFair supplies the gene list and the resolution is half of its suggestion.
 
 | Page | Contents |
 |------|----------|
-| {doc}`installation`, {doc}`quickstart` | Install, then a first call |
+| {doc}`installation`, {doc}`quickstart` | Install, then a five-step first run |
 | {doc}`tutorials/pbmc8k_annotation` | PBMC 8k: `prepare`, then the name model and the check rule |
 | {doc}`tutorials/read_10x_local` | Local 10x output: `read_10x`, `prepare`, then annotation |
 | {doc}`tutorials/gse266598_annotation` | GEO GSE266598: download, then `prepare` and annotation |
 | {doc}`tutorials/load_model` | Download the weights and run a local or remote model server |
 | {doc}`tutorials/report` | What each part of the `run` report is for, including the text to paste |
+| {doc}`naming_rules` | Terms, and why a cluster is named, replaced, or left blank |
 | {doc}`api/index` | Function signatures |
 | {doc}`marker_sources` | Marker reference sources and verification decisions |
 
@@ -78,6 +79,7 @@ scFair supplies the gene list and the resolution is half of its suggestion.
 installation
 quickstart
 tutorials/index
+naming_rules
 api/index
 marker_sources
 ```

@@ -1,5 +1,21 @@
 # Quickstart
 
+Here is the whole workflow, from raw counts to labeled clusters. You can
+finish steps 1–3 with just `pip install annotuneagent`. Step 4 is optional.
+
+1. **Install.** `pip install annotuneagent` (Python 3.10–3.13).
+2. **Prepare.** Run `ata.prepare` on raw integer counts. It does QC,
+   normalization, and Leiden clustering, and adds a `leiden` column.
+3. **Run.** `ata.run(adata, "leiden", ...)` scores markers and gives each cluster a
+   title. No model is needed for this.
+4. **Optional: add the name model.** Run `pip install 'annotuneagent[models]'`,
+   install `llama-server`, download the weights, and pass `models=` to `run`.
+   On Linux (NVIDIA) and macOS, `run` starts the server for you. On Windows,
+   start AnnoTuneLoader first. See {doc}`tutorials/load_model`.
+5. **Read the result.** Labels are in `adata.obs["annotune_label"]`. The
+   returned `report` has the reasons, and `report["review"]` lists the
+   clusters worth a second look. {doc}`tutorials/report` explains each field.
+
 ```bash
 pip install annotuneagent
 # or: conda install -c conda-forge -c bioconda annotuneagent
@@ -15,7 +31,11 @@ report = ata.run(
     adata, "leiden", species="human", subcluster=False,
     dotplot_path="markers.pdf",
 )
+print(adata.obs["annotune_label"].value_counts(dropna=False))
 ```
+
+`prepare` returns the clustered object with a `leiden` column, which `run`
+reads as the cluster key. `run` adds `annotune_*` columns to `adata`.
 
 To start from 10x output, `ata.read_10x(base, samples)` reads one filtered
 matrix per sample and joins them. `base` holds one folder per sample name. In
@@ -59,7 +79,7 @@ read the series page, download the two calvarial samples, then `prepare` and
 ## Run the name model
 
 The call above collects the marker score only. To also run the name model,
-download the weights from the Hub
+install `pip install 'annotuneagent[models]'`, download the weights from the Hub
 ([lieberlee/annotune-qwen3.5-4b-gguf](https://huggingface.co/lieberlee/annotune-qwen3.5-4b-gguf))
 and pass them to `run`. {doc}`tutorials/load_model` covers the download, the
 `llama-server` install, and remote servers. If that server was started with
@@ -75,7 +95,6 @@ report = ata.run(adata, "leiden", species="human", models=models)
 ```
 
 ## Prepare
-
 
 `adata.X` must hold raw integer counts before `prepare`. Afterward it holds
 library-size-normalized natural log1p values. By default `prepare` selects 2000
@@ -221,8 +240,10 @@ panel, not to each gene separately.
   before those plots. Edit the order, the labels, or that list and rerun the
   snippet to regenerate the plots.
 
-{doc}`tutorials/report` explains every report field. The printed `Queries`
-block is text to paste into another model. The heading is the local note.
+{doc}`tutorials/report` explains every report field, and {doc}`naming_rules`
+explains why a cluster was named, replaced, or left blank. The printed
+`Queries` block is text to paste into another model. The heading is the local
+note.
 The paragraph under it is the question. A split adds one block per child,
 with the marker judgment and the genes enriched against the other cells.
 
@@ -264,55 +285,3 @@ adata = ata.prepare(
 Without `raw`, the call stops and asks for the unfiltered matrix. A parent
 folder is split by sample before AmbiDose runs. An AnnData `raw` is split the
 same way when it has the `batch_key` column.
-
-## How a cluster gets its name
-
-A judgment reads the marker score and the name-model result. The check rule
-keeps that name, replaces it with the one supported candidate, or drops it.
-The marker score can still name the cluster when the check drops the
-proposal. The record's `hint` and `final_reason` say why the title was
-written or withheld. Those fields stay on the report.
-`check_rule` means the check wrote or withheld the title.
-
-- `cytotoxic_mixture`: both NK and T programs are enriched (either both panels
-  are specific, or one is specific with presence below 75% while the other has
-  at least two enriched lead markers). The cluster stays unnamed so it can be
-  split. A top-ranked `mature NK T cell` whose own panel is specific is written
-  as that type. Kept subclusters are scored against all cells and passed to the
-  name model when configured; once at least two distinct cell types resolve,
-  each labeled child is written while any unresolved sibling stays blank for
-  review.
-
-- `no_marker_passed`: none of the name's cited markers passed the expression
-  check. The name stays, the hint reads `no marker passed`, and the dotplot
-  shows the best-measured cited genes. When the check rule kept that name, a
-  different marker call does not replace it, unless the kept name is
-  fibroblast, smooth muscle cell, macrophage, or monocyte and the marker is
-  a program-specific type on another lineage. Otherwise a marker call that
-  passed is written, and an unchecked marker call is tried once.
-- A name the check rule accepted stays when no dictionary panel is detected
-  in the majority of the cluster. The same is true when the name model and
-  the marker score already agree.
-  The hint lists the enriched genes that are not in those panels. A
-  check-accepted fibroblast, smooth muscle cell, macrophage, or monocyte
-  yields to a program-specific descendant. Any check-accepted name yields
-  to a program-specific marker on another lineage when its own program is off.
-- `mixed_programs`: a cluster under 40 cells shows two programs. It stays
-  unnamed. The hint lists the programs.
-- `near_clear_cluster`: a cluster with an unclear name can inherit a clear
-  neighbor's title when it touches only one lineage. Blank or abstained
-  clusters are never hard-labeled from 2D UMAP coordinates; instead, when a
-  single labeled neighbor carries at least 50% of the cluster's outgoing
-  high-dimensional kNN connectivity (`obsp["connectivities"]`), a read-only
-  `nearest kNN neighbor` hint is recorded.
-- `low_quality`: a cluster is removed only when it has no title of its own,
-  no detected dictionary program (`program_on`), and at least half of its 20
-  leading enriched genes are ribosomal proteins detected in at least 70% of
-  the other cells. The hint is `ribosomal genes only`. A missing title does
-  not remove a cluster. A high ribosomal count share does not remove a cluster
-  that already has a title or a detected cell-type program.
-
-`report["queue"]` lists clusters that still have at least one cell without a
-title. A cluster whose cells are all named, including by a subcluster split,
-is not in `queue`. A titled cluster that still carries a question is in
-`report["review"]`.

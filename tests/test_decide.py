@@ -5,10 +5,8 @@ from annotuneagent.decide import (
     check_proposal,
     cluster_payload,
     parse_decision,
-    payload_agreement,
     propose_hypotheses,
     trial_support,
-    wilcoxon_payload,
 )
 from annotuneagent.hypotheses import Hypothesis
 
@@ -172,18 +170,17 @@ def test_name_outside_the_hit_list_abstains():
     assert parse_decision(text, {"sensory neuron"}).action == "escalate"
 
 
-def test_parse_decision_keeps_only_allowed_names():
+def test_parse_decision_keeps_only_allowed_names_and_strips_fences():
     text = json.dumps(
         {
             "action": "retest",
             "names": ["NK cell", "made up"],
-            "markers": [{"name": "special", "positive": ["X"], "negative": []}],
         }
     )
     decision = parse_decision(text, {"NK cell"})
     assert decision.names == ("NK cell",)
-    assert decision.markers[0].name == "special"
-    assert parse_decision('{"action": "refuse"}').action == "refuse"
+    fenced = f"```json\n{text}\n```"
+    assert parse_decision(fenced, {"NK cell"}) == decision
     escalated = parse_decision('{"action": "escalate", "names": ["NK cell"]}', {"NK cell"})
     assert escalated.action == "escalate"
     assert escalated.names == ()
@@ -246,16 +243,6 @@ def test_cluster_payload_lists_genes_and_dictionary_hits():
     assert payload["dictionary_hits"][0]["name"] == "CD4 T"
     assert set(payload["dictionary_hits"][0]["pos_hit"]) <= listed
     assert payload["dictionary_hits"][0]["absent_pos"] == []
-    wilcox = wilcoxon_payload(
-        adata,
-        "leiden",
-        "0",
-        [Hypothesis("CD4 T", positive=("CD3E", "CD4"), negative=("CD8A",))],
-        species="human",
-        tissue="blood",
-    )
-    assert set(wilcox) == set(payload)
-    assert payload_agreement(payload, wilcox)["same_top25_order"] is True
     assert "CD4 T" in {item["name"] for item in payload["dictionary_hits"]}
     assert "dictionary_hits" in SYSTEM_NAME
 
@@ -328,18 +315,17 @@ def test_check_proposal_accepts_low_pos_and_ignores_ambient_negative():
     assert res["proposal_support"] == 2
 
 
-def test_marker_entry_without_a_name_is_a_value_error():
+def test_parse_decision_rejects_invalid_names_or_empty_retest():
     import pytest
 
     from annotuneagent.decide import parse_decision
 
-    reply = json.dumps({"action": "retest", "markers": [{"positive": ["CD3E"]}]})
-    with pytest.raises(ValueError, match="needs a name"):
-        parse_decision(reply)
+    with pytest.raises(ValueError, match="needs a dictionary name"):
+        parse_decision(json.dumps({"action": "retest", "names": []}))
     with pytest.raises(ValueError, match="must be a list"):
-        parse_decision(
-            json.dumps({"action": "retest", "markers": [{"name": "T", "positive": "CD3E"}]})
-        )
+        parse_decision(json.dumps({"action": "retest", "names": "CD3E"}))
+    with pytest.raises(ValueError, match="unknown action"):
+        parse_decision('{"action": "refuse"}')
 
 
 def test_no_hits_means_no_name_is_allowed():

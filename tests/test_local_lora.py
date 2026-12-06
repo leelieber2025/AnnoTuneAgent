@@ -27,6 +27,7 @@ class _Proc:
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch, tmp_path):
     monkeypatch.setattr(ll, "_SERVER", None)
+    monkeypatch.setattr(ll, "_ADAPTER_IDS", {})
     monkeypatch.setattr(ll, "_STATE", tmp_path / "state.json")
     monkeypatch.setattr(ll, "_LOG", tmp_path / "server.log")
     monkeypatch.delenv("ANNOTUNE_URL", raising=False)
@@ -373,6 +374,7 @@ def test_complete_url_enables_one_adapter(monkeypatch):
         seen["timeout"] = timeout
         return {"content": ' {"names": []} ', "tokens_evaluated": 4, "tokens_predicted": 2}
 
+    monkeypatch.setattr(ll, "_get_json", lambda _url, _path: [{"id": 0, "path": "name.gguf"}])
     monkeypatch.setattr(ll, "render_prompt", lambda system, user, tokenizer=None: "PROMPT")
     monkeypatch.setattr(ll, "prompt_tokens", lambda prompt, tokenizer=None: 8)
     monkeypatch.setattr(ll, "_post_url", post)

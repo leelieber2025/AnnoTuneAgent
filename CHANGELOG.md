@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-06
+
+### Changed
+
+- Batch `select_marker_panels` into a single `marker_statistics` pass across written labels.
+- Scale local `llama-server` slots (`-np`) and context (`-c`) with `ANNOTUNE_MODEL_WORKERS`, and accept `--abstain-threshold none` on the CLI.
+- Request structured JSON and `logprobs` on OpenAI-compatible chat endpoints, and strip code fences in `parse_decision`.
+- Remove legacy `local_models`, `Decision.markers`, and unused v8/v9 payload helpers; rename matrix organ sniffing to `workflow.sniff_tissues`.
+- Point local-model docs at `annotuneagent[models]` and `~/annotune-models`.
+
+### Fixed
+
+- Omit the `lora` field and cache empty `/lora-adapters` lists when `complete_url` calls a merged GGUF server.
+- Resolve legacy gene aliases in `gene_vote` (including `requires_any`).
+- Guard `load_tokenizer` with a lock under concurrent model workers.
+- Pass `spmatrix=False` to `scipy.io.mmread` when supported.
+
 ## [0.2.2] - 2026-12-05
 
 ### Changed

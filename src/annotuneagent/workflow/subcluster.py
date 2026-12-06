@@ -506,10 +506,6 @@ def _retest_hypotheses(decision, pool: list[Hypothesis], used: set[str]) -> list
         if item is not None and name not in used:
             added.append(item)
             used.add(name)
-    for item in decision.markers:
-        if item.name not in used:
-            added.append(item)
-            used.add(item.name)
     return added
 
 

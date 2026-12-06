@@ -18,7 +18,7 @@ from ..arbitrate import DEFAULT_MIN_MARGIN
 from ..decide import fetch_name as fetch_name
 from ..decide import propose_hypotheses
 from ..decide import wilcoxon_order as wilcoxon_order
-from ..evidence import cluster_mask, require_unique_var_names
+from ..evidence import cluster_mask, require_unique_var_names, resolve_gene_aliases
 from ..hypotheses import Hypothesis
 from ..marker_plot import (
     MAX_MARKERS_PER_TYPE,
@@ -45,8 +45,6 @@ from .models import (
     _require_model_imports,
     _run_models,
     _task_maxlen,
-    _trial_for,
-    local_models,
 )
 from .neighbors import (
     _add_links,
@@ -190,26 +188,41 @@ _ORGAN_SIGNATURES: dict[str, dict[str, tuple[str, ...]]] = {
 }
 
 
-def suggest_tissues(adata: AnnData, species: str | None) -> list[str]:
+def sniff_tissues(adata: AnnData, species: str | None) -> list[str]:
     """Sniff organ-specific markers when ``tissue`` was omitted and suggest ``--tissue`` pages."""
     if not species or adata.n_obs == 0:
         return []
     sigs = _ORGAN_SIGNATURES.get(species.strip().lower())
     if not sigs:
         return []
-    var_index = {str(name): idx for idx, name in enumerate(adata.var_names)}
+    present = set(map(str, adata.var_names))
     available = set(tissue_pages(species))
+    candidate_organs = {
+        organ: genes for organ, genes in sigs.items() if not available or organ in available
+    }
+    if not candidate_organs:
+        return []
+    all_sig_genes = list(dict.fromkeys(g for genes in candidate_organs.values() for g in genes))
+    alias_map = resolve_gene_aliases(all_sig_genes, present)
+    measured = list(dict.fromkeys(alias_map.values()))
+    if not measured:
+        return []
+    sub = adata[:, measured].X
+    if hasattr(sub, "toarray"):
+        dense = sub.toarray()
+    else:
+        import numpy as np
+
+        dense = np.asarray(sub)
+    col_pos = {gene: idx for idx, gene in enumerate(measured)}
     suggested: list[str] = []
-    for organ, genes in sigs.items():
-        if available and organ not in available:
-            continue
+    for organ, genes in candidate_organs.items():
         hits = 0
         for gene in genes:
-            idx = var_index.get(gene)
-            if idx is None:
+            actual = alias_map.get(gene)
+            if actual is None:
                 continue
-            col = adata.X[:, idx]
-            vals = col.toarray().ravel() if hasattr(col, "toarray") else col
+            vals = dense[:, col_pos[actual]]
             if float((vals > 0).mean()) >= 0.02 and float(vals.mean()) >= 0.1:
                 hits += 1
         if hits >= 2:
@@ -596,7 +609,7 @@ def run(
         "cluster_key": cluster_key,
         "doublets": doublet_summary(prep_report(adata) or adata.uns.get("annotune_prep")),
         "tissue": tissue,
-        "suggested_tissues": suggest_tissues(adata, species) if tissue is None else [],
+        "suggested_tissues": sniff_tissues(adata, species) if tissue is None else [],
         "tissues": tissue_pages(species) if species else [],
         "marker_thresholds": {
             "min_pct_in": MIN_PCT_IN,

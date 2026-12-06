@@ -125,6 +125,7 @@ has no single title of its own. A titled cluster with a hint is in `review`.
 | `dotplot` | Path of the PDF when `dotplot_path` was set |
 | `doublets` | Doublet summary stored by `prepare` |
 | `tissue` | Tissue page or pages passed to `run` |
+| `suggested_tissues` | Tissue pages detected from organ-specific markers when `tissue` was omitted |
 | `tissues` | Tissue pages available for the species |
 | `annotation_code` | Python that redraws the UMAP and the dotplot from the written titles |
 

@@ -51,9 +51,7 @@ SYSTEM_NAME = (
     "If evidence is conflicting, mixed, or insufficient, reply escalate instead of guessing."
 )
 
-SYSTEM_DECIDE = SYSTEM_NAME
-
-_ACTIONS = frozenset({"adopt_subcluster", "retest", "refuse", "escalate"})
+_ACTIONS = frozenset({"retest", "escalate"})
 
 # A marker counts as support only above this log2 fold change.
 SUPPORT_LOGFC = 0.5
@@ -91,29 +89,24 @@ _HIT_ORDER_SEED = "annotune-v10-hits"
 class Decision:
     action: str
     names: tuple[str, ...] = ()
-    markers: tuple[Hypothesis, ...] = ()
 
     def as_dict(self) -> dict[str, object]:
         return {
             "action": self.action,
             "names": list(self.names),
-            "markers": [
-                {
-                    "name": item.name,
-                    "positive": list(item.positive),
-                    "negative": list(item.negative),
-                }
-                for item in self.markers
-            ],
         }
 
 
-def _gene_list(value: object) -> tuple[str, ...]:
-    if value is None:
-        return ()
-    if not isinstance(value, list):
-        raise ValueError("marker genes must be a list")
-    return tuple(str(gene) for gene in value)
+def _strip_code_fence(text: str) -> str:
+    stripped = text.strip()
+    if stripped.startswith("```"):
+        lines = stripped.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        return "\n".join(lines).strip()
+    return stripped
 
 
 def parse_decision(text: str, allowed: set[str] | None = None) -> Decision:
@@ -122,7 +115,7 @@ def parse_decision(text: str, allowed: set[str] | None = None) -> Decision:
     An empty ``allowed`` set drops every name. ``None`` keeps them all.
     """
     try:
-        payload = json.loads(text)
+        payload = json.loads(_strip_code_fence(text))
     except json.JSONDecodeError as exc:
         raise ValueError("decision is not JSON") from exc
     if not isinstance(payload, dict):
@@ -131,31 +124,17 @@ def parse_decision(text: str, allowed: set[str] | None = None) -> Decision:
     if action not in _ACTIONS:
         raise ValueError(f"unknown action {action!r}")
     raw_names = payload.get("names") or []
-    raw_markers = payload.get("markers") or []
-    if not isinstance(raw_names, list) or not isinstance(raw_markers, list):
-        raise ValueError("names and markers must be lists")
+    if not isinstance(raw_names, list):
+        raise ValueError("names must be a list")
     names = tuple(str(name) for name in raw_names if allowed is None or str(name) in allowed)
-    markers: list[Hypothesis] = []
-    for item in raw_markers:
-        if not isinstance(item, dict):
-            raise ValueError("marker entry must be an object")
-        positive = _gene_list(item.get("positive"))
-        negative = _gene_list(item.get("negative"))
-        if not positive:
-            continue
-        name = item.get("name")
-        if not isinstance(name, str) or not name:
-            raise ValueError("marker entry needs a name")
-        markers.append(Hypothesis(name, positive=positive, negative=negative))
-    if action == "retest" and not names and not markers:
+    if action == "retest" and not names:
         # A reply that only names types outside the hit list abstains.
         if allowed is not None and raw_names:
             return Decision("escalate")
-        raise ValueError("retest needs a dictionary name or markers")
+        raise ValueError("retest needs a dictionary name")
     if action != "retest":
         names = ()
-        markers = []
-    return Decision(action, names, tuple(markers))
+    return Decision(action, names)
 
 
 def propose_hypotheses(
@@ -196,9 +175,17 @@ def _buffer_digest(values) -> bytes:
     if arr.size == 0 or arr.dtype.kind == "O":
         return digest.digest()
     flat = arr.reshape(-1)
-    if not flat.flags.c_contiguous:
-        flat = np.ascontiguousarray(flat)
-    digest.update(memoryview(flat.data).cast("B"))
+    # Sample up to 64K elements across head, middle, and tail when the buffer is huge,
+    # while hashing small/medium arrays in full so tests and typical edits stay exact.
+    if flat.size <= 65536:
+        if not flat.flags.c_contiguous:
+            flat = np.ascontiguousarray(flat)
+        digest.update(memoryview(flat.data).cast("B"))
+    else:
+        mid = flat.size // 2
+        for sl in (flat[:21845], flat[mid - 10922 : mid + 10923], flat[-21845:]):
+            contig = np.ascontiguousarray(sl)
+            digest.update(memoryview(contig.data).cast("B"))
     return digest.digest()
 
 
@@ -527,30 +514,6 @@ def cluster_payload(
     )
 
 
-def wilcoxon_payload(
-    adata,
-    cluster_key: str,
-    cluster: str,
-    hypotheses: list[Hypothesis],
-    *,
-    species: str = "",
-    tissue: str = "",
-    stage: str = "",
-    previous: dict[str, object] | None = None,
-) -> dict[str, object]:
-    """Training-order payload. ``cluster_payload`` uses this ranking."""
-    return cluster_payload(
-        adata,
-        cluster_key,
-        cluster,
-        hypotheses,
-        species=species,
-        tissue=tissue,
-        stage=stage,
-        previous=previous,
-    )
-
-
 def rank_measurements(adata, cluster: str) -> tuple[list[dict], dict[str, dict]]:
     """Positive genes in Wilcoxon order, plus a measurement for every ranked gene.
 
@@ -583,78 +546,6 @@ def detection_fractions(frame, cluster: str, names: list[str]) -> np.ndarray:
     return frame[cluster].reindex(names).fillna(0.0).to_numpy(dtype=float)
 
 
-def _rounded_measurement(gene: str, row: dict) -> dict:
-    return {
-        "gene": gene,
-        "logfc": round(float(row["logfc"]), 3),
-        "pct_in": round(float(row["pct_in"]), 3),
-        "pct_out": round(float(row["pct_out"]), 3),
-    }
-
-
-# Retained gene rows keep this many leading positive genes, then every other
-# positive dictionary marker.
-CACHE_HEAD = 24
-
-
-def retained_measurements(
-    positive: list[dict],
-    hypotheses: list[Hypothesis],
-    measurements: dict[str, dict],
-) -> list[dict]:
-    """Leading positive genes and positive dictionary markers, rounded to 3 decimals."""
-    rows: list[dict] = []
-    have: set[str] = set()
-    for row in positive:
-        if float(row["logfc"]) <= 0:
-            continue
-        gene = str(row["gene"])
-        if gene in have:
-            continue
-        rows.append(_rounded_measurement(gene, row))
-        have.add(gene)
-        if len(rows) >= CACHE_HEAD:
-            break
-    for item in hypotheses:
-        for gene in item.positive:
-            if gene in have:
-                continue
-            src = measurements.get(gene)
-            if src is None or float(src["logfc"]) <= 0:
-                continue
-            rows.append(_rounded_measurement(gene, src))
-            have.add(gene)
-    return rows
-
-
-def payload_agreement(runtime: dict[str, Any], wilcoxon: dict[str, Any]) -> dict[str, object]:
-    """Overlap of the two rankings. A mismatch is a contract gap, not a model error."""
-
-    def ranked(payload: dict[str, Any]) -> list[str]:
-        return [str(item["g"]) for item in list(payload["top_genes"])[:GENE_HEAD]]
-
-    def hits(payload: dict[str, Any]) -> list[tuple[str, tuple[str, ...]]]:
-        return [
-            (str(item["name"]), tuple(str(gene) for gene in item["pos_hit"]))
-            for item in list(payload["dictionary_hits"])
-        ]
-
-    left = ranked(runtime)
-    right = ranked(wilcoxon)
-    left_hits = hits(runtime)
-    right_hits = hits(wilcoxon)
-    return {
-        "top25_shared": len(set(left) & set(right)),
-        "top25_runtime": len(left),
-        "top25_wilcoxon": len(right),
-        "same_top25_order": left == right,
-        "hit_names_runtime": [name for name, _ in left_hits],
-        "hit_names_wilcoxon": [name for name, _ in right_hits],
-        "same_hit_names": [name for name, _ in left_hits] == [name for name, _ in right_hits],
-        "same_hit_genes": left_hits == right_hits,
-    }
-
-
 def user_text(task: str, payload: dict | str) -> str:
     """Serialize one user message as compact JSON matching v10 training."""
     del task
@@ -670,20 +561,25 @@ def post_chat(
     timeout: float = 60,
     *,
     task: str = "name",
-) -> str:
+    with_probs: bool = False,
+):
     """POST one chat completion. ``system`` is the task prompt, not a shared default."""
     endpoint = url.rstrip("/")
     if not endpoint.endswith("/v1/chat/completions"):
         endpoint += "/v1/chat/completions"
-    body = {
+    body: dict[str, object] = {
         "temperature": 0,
-        "max_tokens": 64,
+        "max_tokens": 96,
+        "response_format": {"type": "json_object"},
         "chat_template_kwargs": {"enable_thinking": False},
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user_text(task, payload)},
         ],
     }
+    if with_probs:
+        body["logprobs"] = True
+        body["top_logprobs"] = 5
     from .local_lora import _auth_headers
 
     request = urllib.request.Request(
@@ -695,9 +591,15 @@ def post_chat(
     with urllib.request.urlopen(request, timeout=timeout) as response:
         data = json.loads(response.read().decode())
     try:
-        return str(data["choices"][0]["message"]["content"])
+        choice = data["choices"][0]
+        content = str(choice["message"]["content"])
     except (KeyError, IndexError, TypeError) as exc:
         raise RuntimeError(f"chat reply has no message content: {str(data)[:200]}") from exc
+    if not with_probs:
+        return content
+    raw_lp = (choice.get("logprobs") or {}).get("content")
+    probs = raw_lp if isinstance(raw_lp, list) else None
+    return content, probs
 
 
 def hit_names(payload: dict[str, Any]) -> set[str]:

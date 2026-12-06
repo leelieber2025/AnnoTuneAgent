@@ -19,6 +19,7 @@ include docs/index.md
 include docs/installation.md
 include docs/quickstart.md
 include docs/marker_sources.md
+include docs/naming_rules.md
 recursive-include docs/_static *
 recursive-include docs/_templates *
 recursive-include docs/api *.md
@@ -34,6 +35,8 @@ exclude AnnoTuneAgent_Design.md
 graft .github/workflows
 
 prune .git
+prune build
+prune dist
 prune .mypy_cache
 prune .pytest_cache
 prune .ruff_cache

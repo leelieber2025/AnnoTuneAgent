@@ -75,7 +75,10 @@ pip install annotuneagent
 ```
 
 Local GGUF models need `pip install 'annotuneagent[models]'`, which installs
-the tokenizer stack (`transformers` and `jinja2`). Optional methods:
+the tokenizer stack (`transformers` and `jinja2`). On Linux (NVIDIA) and
+macOS, `run` starts `llama-server` for you. On Windows, start
+[AnnoTuneLoader](https://github.com/leelieber2025/AnnoTuneLoader) first.
+Without a model, `run` still works from the marker score alone. Optional methods:
 AmbiDose (`denoise=True`, [install](https://github.com/leelieber2025/AmbiDose)),
 scVI and SOLO (`annotuneagent[scvi]`), scFair (`annotuneagent[scfair]`),
 Harmony, and Scanorama. If you select one that is missing, `prepare` prints
@@ -91,6 +94,12 @@ pip install -e ".[dev]"
 ```
 
 ## First run
+
+The steps are: install, `prepare`, `run`, and (optionally) add the name model
+([how to load it](docs/tutorials/load_model.ipynb)). Then read
+`adata.obs["annotune_label"]` and the report. The
+[Quickstart](docs/quickstart.md) walks through it, and
+[naming rules](docs/naming_rules.md) explains how each title is chosen.
 
 `prepare` expects raw integer counts. `run` expects finite, nonnegative,
 library-size-normalized natural log1p expression with Scanpy's
@@ -163,7 +172,7 @@ annotuneagent \
 requires `--output-h5ad`. The check rule then reads the marker measurements.
 The weights are on the Hugging
 Face Hub: [lieberlee/annotune-qwen3.5-4b-gguf](https://huggingface.co/lieberlee/annotune-qwen3.5-4b-gguf).
-The tokenizer is installed with the package. See
+The tokenizer loader comes from `annotuneagent[models]`. See
 [docs/tutorials/load_model.ipynb](docs/tutorials/load_model.ipynb).
 
 For targeted gene panels, pass `targeted_panel=True` to `run()` or use
@@ -173,12 +182,12 @@ retests and subclustering. The default remains full-panel scoring.
 
 ## Status
 
-**0.2.2 (Beta).** Import as `import annotuneagent as ata`.
+**0.2.3 (Beta).** Import as `import annotuneagent as ata`.
 
 ## Citation
 
 For the software record, cite the [Zenodo DOI](https://doi.org/10.5281/zenodo.24092828).
-Pin the package version used in the analysis, for example `annotuneagent==0.2.2`.
+Pin the package version used in the analysis, for example `annotuneagent==0.2.3`.
 
 ## License
 

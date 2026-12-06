@@ -31,13 +31,13 @@ panels are both specific is split even when the marker score named it, unless
 the top panel is a specific mature NK T cell. The name model runs when a
 ``ModelChain`` is supplied. It copies a cell-type name from the marker
 dictionary.
-Pass the merged GGUF as ``TaskEndpoint(base=...)``. ``local_models`` still
-reads an older directory that holds a base and a name adapter. The tokenizer
-is installed with the package. The server is
+Pass the merged GGUF as ``TaskEndpoint(base=...)``. The tokenizer
+files ship with the package. Loading them needs
+``pip install 'annotuneagent[models]'``. The server is
 ``http://127.0.0.1:8080`` unless ``url`` or ``ANNOTUNE_URL`` says otherwise.
 A matching server is reused. When the process list is unavailable, the check
 reads ``/props`` and ``/lora-adapters``. ``TaskEndpoint(url=...)`` calls
-``/completion`` on that server and enables the name adapter.
+``/completion`` on that server.
 ``attach`` connects to an existing service without loading weights.
 Model requests wait 600 seconds unless ``timeout`` or ``ANNOTUNE_TIMEOUT``
 says otherwise. ``ANNOTUNE_API_KEY`` is sent as a bearer token when the
@@ -55,7 +55,7 @@ from .local_lora import attach, local_server
 from .markers import hypotheses_from_names, marker_names, suggest_tissues, tissue_pages
 from .prepare import prepare
 from .read import read_10x
-from .workflow import ModelChain, TaskEndpoint, dictionary_hypotheses, local_models, run
+from .workflow import ModelChain, TaskEndpoint, dictionary_hypotheses, run
 
 __all__ = [
     "GeoSample",
@@ -70,7 +70,6 @@ __all__ = [
     "hypotheses_from_names",
     "ModelChain",
     "TaskEndpoint",
-    "local_models",
     "local_server",
     "marker_names",
     "prepare",

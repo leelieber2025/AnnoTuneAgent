@@ -46,6 +46,7 @@ _SERVER: dict | None = None
 _ADAPTER_IDS: dict[str, dict[str, int]] = {}
 _LAST = threading.local()
 _TOKENIZERS: dict = {}
+_TOKENIZER_LOCK = threading.Lock()
 
 
 class _Running:
@@ -153,16 +154,20 @@ def _adapter_ids(url: str) -> dict[str, int]:
     """Adapter id on a server this process did not start.
 
     Reads ``/lora-adapters`` and finds the adapter whose filename contains the
-    token ``name`` (or the single loaded adapter). Defaults to ``{"name": 0}``.
+    token ``name`` (or the single loaded adapter). An empty adapter list means
+    a merged GGUF with no LoRA, cached as ``{}``. A missing or ambiguous list
+    is not cached and falls back to ``{"name": 0}``.
     """
     url = _base_url(url)
     cached = _ADAPTER_IDS.get(url)
     if cached is not None:
         return cached
-    ids = {"name": 0}
     listed = _get_json(url, "/lora-adapters")
     if not isinstance(listed, list):
-        return ids
+        return {"name": 0}
+    if not listed:
+        _ADAPTER_IDS[url] = {}
+        return {}
     found: list[int] = []
     all_ids: list[int] = []
     for item in listed:
@@ -180,10 +185,12 @@ def _adapter_ids(url: str) -> dict[str, int]:
     if len(found) == 1:
         ids = {"name": found[0]}
         _ADAPTER_IDS[url] = ids
-    elif len(all_ids) == 1:
+        return ids
+    if len(all_ids) == 1:
         ids = {"name": all_ids[0]}
         _ADAPTER_IDS[url] = ids
-    return ids
+        return ids
+    return {"name": 0}
 
 
 def last_call() -> dict:
@@ -301,14 +308,23 @@ def open_adapters(
             ",".join(paths[name] for name in tasks),
             "--lora-init-without-apply",
         ]
+    raw_workers = os.environ.get("ANNOTUNE_MODEL_WORKERS", "1").strip()
+    try:
+        slots = max(1, int(raw_workers))
+    except ValueError:
+        slots = 1
+    total_ctx = ctx * slots if slots > 1 else ctx
     command += [
         "-c",
-        str(ctx),
+        str(total_ctx),
         "-ngl",
         "99",
         "-np",
-        "1",
-        "--no-cont-batching",
+        str(slots),
+    ]
+    if slots == 1:
+        command.append("--no-cont-batching")
+    command += [
         "--no-cache-prompt",
         "--slot-prompt-similarity",
         "0",
@@ -371,7 +387,10 @@ def complete(
     if runtime.get("mode") == "chat":
         from .decide import post_chat
 
-        text = str(post_chat(runtime["url"], system, payload, request_timeout(), task=task)).strip()
+        text, probs = post_chat(
+            runtime["url"], system, payload, request_timeout(), task=task, with_probs=n_probs > 0
+        )
+        text = str(text).strip()
         scales: list[dict[str, float]] = []
         evaluated = None
         predicted = None
@@ -418,7 +437,8 @@ def complete_url(
     tokens = prompt_tokens(prompt, tokenizer)
     if tokens + 32 > maxlen:
         raise SequenceTooLong(tokens, maxlen)
-    scales = scales_for(task, _adapter_ids(url))
+    adapter_map = _adapter_ids(url)
+    scales = scales_for(task, adapter_map) if adapter_map else []
     text, evaluated, predicted, probs = _completion(
         url, prompt, scales, timeout=timeout, grammar=grammar, n_probs=n_probs
     )
@@ -934,11 +954,15 @@ def runtime_tokenizer() -> str | None:
 def load_tokenizer(path: str | None = None):
     key = _tokenizer_dir(path)
     tok = _TOKENIZERS.get(key)
-    if tok is None:
-        from transformers import AutoTokenizer
+    if tok is not None:
+        return tok
+    with _TOKENIZER_LOCK:
+        tok = _TOKENIZERS.get(key)
+        if tok is None:
+            from transformers import AutoTokenizer
 
-        tok = AutoTokenizer.from_pretrained(key)
-        _TOKENIZERS[key] = tok
+            tok = AutoTokenizer.from_pretrained(key)
+            _TOKENIZERS[key] = tok
     return tok
 
 
@@ -967,7 +991,7 @@ def _completion(
 ) -> tuple[str, object, object, object]:
     body: dict[str, object] = {
         "prompt": prompt,
-        "n_predict": 32,
+        "n_predict": 64,
         "temperature": 0,
         "top_k": 1,
         "top_p": 1,

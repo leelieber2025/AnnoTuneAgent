@@ -14,7 +14,12 @@ import scanpy as sc
 from anndata import AnnData
 from scipy import sparse
 
-from .evidence import logfc_pseudocount, measure_gene, resolve_gene_aliases
+from .evidence import (
+    evidence_from_stats,
+    logfc_pseudocount,
+    marker_statistics,
+    resolve_gene_aliases,
+)
 from .markers import _page_list, load_entries
 
 MIN_PCT_IN = 0.25
@@ -60,6 +65,14 @@ def select_marker_panels(
     position = {name: i for i, name in enumerate(names)}
     type_codes = np.array([position.get(x, -1) for x in label_text])
     type_sizes = np.bincount(type_codes[type_codes >= 0], minlength=len(names))
+
+    # Pre-resolve masks and measured genes across all testable types for a single batched pass.
+    testable_names: list[str] = []
+    testable_masks: list[np.ndarray] = []
+    alias_maps: dict[str, dict[str, str]] = {}
+    all_measured_genes: list[str] = []
+    seen_measured: set[str] = set()
+
     for name in names:
         entry = entries.get(name)
         if entry is None:
@@ -71,11 +84,51 @@ def select_marker_panels(
             checks[name] = []
             status[name] = "no_other_cells_for_expression_test"
             continue
+        cited = (*entry.positive, *entry.support)
+        amap = resolve_gene_aliases(list(cited), observed)
+        alias_maps[name] = amap
+        testable_names.append(name)
+        testable_masks.append(mask)
+        for m_gene in amap.values():
+            if m_gene not in seen_measured:
+                seen_measured.add(m_gene)
+                all_measured_genes.append(m_gene)
+
+    batched_stats = (
+        marker_statistics(adata, testable_masks, all_measured_genes)
+        if testable_masks and all_measured_genes
+        else [{} for _ in testable_masks]
+    )
+    stats_by_type = dict(zip(testable_names, batched_stats, strict=True))
+
+    # Compute per-labeled-type linear means once for all measured cited genes.
+    type_means_by_gene: dict[str, np.ndarray] = {}
+    if all_measured_genes and len(names) > 0:
+        kept = type_codes >= 0
+        kept_codes = type_codes[kept]
+        sub_mat = adata[:, all_measured_genes].X
+        dense_sub = (
+            np.asarray(sub_mat.toarray(), dtype=np.float64)
+            if sparse.issparse(sub_mat)
+            else np.asarray(sub_mat, dtype=np.float64)
+        )
+        if dense_sub.ndim == 1:
+            dense_sub = dense_sub.reshape(-1, 1)
+        linear_sub = np.expm1(dense_sub[kept])
+        denom = np.maximum(type_sizes, 1)
+        for col_idx, m_gene in enumerate(all_measured_genes):
+            sums = np.bincount(kept_codes, weights=linear_sub[:, col_idx], minlength=len(names))
+            type_means_by_gene[m_gene] = sums / denom
+
+    pseudo = logfc_pseudocount(adata)
+    for name in testable_names:
+        entry = entries[name]
         rows: list[dict[str, object]] = []
         pmids = re.findall(r"PMID:\d+", entry.evidence)
         cited = (*entry.positive, *entry.support)
-        alias_map = resolve_gene_aliases(list(cited), observed)
+        alias_map = alias_maps[name]
         n_tests = len(alias_map)
+        cluster_stats = stats_by_type[name]
         for gene in cited:
             if gene not in alias_map:
                 rows.append(
@@ -89,18 +142,10 @@ def select_marker_panels(
                 )
                 continue
             measured_gene = alias_map[gene]
-            evidence = measure_gene(adata, mask, measured_gene, direction="positive")
-            column = adata[:, measured_gene].X
-            values = (
-                column.toarray().ravel() if sparse.issparse(column) else np.asarray(column).ravel()
-            )
-            linear = np.expm1(values)
-            kept = type_codes >= 0
-            sums = np.bincount(type_codes[kept], weights=linear[kept], minlength=len(names))
-            means = sums / np.maximum(type_sizes, 1)
+            evidence = evidence_from_stats(measured_gene, "positive", cluster_stats[measured_gene])
+            means = type_means_by_gene[measured_gene]
             competitor_means = [float(m) for i, m in enumerate(means) if names[i] != name]
             strongest_other = max(competitor_means, default=evidence.mean_out)
-            pseudo = logfc_pseudocount(adata)
             specificity_logfc = float(
                 np.log2((evidence.mean_in + pseudo) / (strongest_other + pseudo))
             )

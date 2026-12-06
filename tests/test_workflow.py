@@ -6,7 +6,7 @@ import pytest
 from anndata import AnnData
 from scipy import sparse
 
-from annotuneagent import Hypothesis, evaluate, hypotheses_from_names, local_models, run
+from annotuneagent import Hypothesis, evaluate, hypotheses_from_names, run
 from annotuneagent import workflow as wf
 from annotuneagent.decide import Decision, wilcoxon_order
 from annotuneagent.local_lora import scales_for
@@ -189,24 +189,9 @@ def test_open_local_rejects_mixed_callback_and_adapter():
         _open_local(chain)
 
 
-def test_local_models_use_the_given_directory(tmp_path, monkeypatch):
-    monkeypatch.delenv("ANNOTUNE_URL", raising=False)
-    root = tmp_path / "weights"
-    chain = local_models(root, tokenizer="/tok")
-    endpoint = chain.name
-    assert endpoint.adapter is not None
-    assert Path(endpoint.adapter).is_relative_to(root)
-    assert endpoint.base.endswith(".gguf")
-    assert Path(endpoint.base).is_relative_to(root)
-    assert endpoint.tokenizer == "/tok"
-    assert endpoint.server == "http://127.0.0.1:8080"
-
-
-def test_local_models_use_the_packaged_tokenizer(tmp_path):
+def test_task_endpoint_uses_packaged_tokenizer():
     from annotuneagent.local_lora import packaged_tokenizer
 
-    chain = local_models(tmp_path)
-    assert chain.name.tokenizer == packaged_tokenizer()
     assert Path(packaged_tokenizer(), "tokenizer.json").is_file()
 
 
