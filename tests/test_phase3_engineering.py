@@ -500,7 +500,9 @@ def test_batched_select_marker_panels_calls_marker_statistics_once(monkeypatch) 
 
 
 def test_load_tokenizer_is_thread_safe(monkeypatch) -> None:
-    import transformers
+    import pytest
+
+    transformers = pytest.importorskip("transformers")
 
     local_lora._TOKENIZERS.clear()
     calls = {"n": 0}
