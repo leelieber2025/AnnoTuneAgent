@@ -87,7 +87,7 @@ and pass them to `run`. {doc}`tutorials/load_model` covers the download, the
 token.
 
 ```python
-model = "/path/to/Qwen3.5-4B-annotune-v10.2-name.Q6_K.gguf"
+model = "/path/to/Qwen3.5-4B-annotune-v11-dpo.Q6_K.gguf"
 models = ata.ModelChain(
     name=ata.TaskEndpoint(base=model, maxlen=3072, server="http://127.0.0.1:8080"),
 )

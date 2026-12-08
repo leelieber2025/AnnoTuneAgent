@@ -16,7 +16,7 @@ name-model result. The check rule then keeps that name, replaces it, or drops
 it. The marker score can still name the cluster when the check drops the
 proposal. A cluster can stay unnamed. Clusters with the same title are merged.
 
-The name model is one merged Q6_K GGUF, `Qwen3.5-4B-annotune-v10.2-name.Q6_K.gguf`.
+The name model is one merged Q6_K GGUF, `Qwen3.5-4B-annotune-v11-dpo.Q6_K.gguf`.
 It runs locally and copies
 a name from the marker dictionary hits (`dictionary_hits`). The check is a
 fixed rule. A positive marker supports a type when its log fold change is above
