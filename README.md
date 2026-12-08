@@ -24,7 +24,7 @@ the check result, and the reason.
 ## What is fine-tuned
 
 The current name model is one Q6_K GGUF,
-`Qwen3.5-4B-annotune-v11-dpo.Q6_K.gguf`. It is loaded with `-m` and no
+`Qwen3.5-4B-annotune.Q6_K.gguf`. It is loaded with `-m` and no
 LoRA. If that server was started with `--api-key`, set `ANNOTUNE_API_KEY`.
 The same value is sent as a bearer token.
 

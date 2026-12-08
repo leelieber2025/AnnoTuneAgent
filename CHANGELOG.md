@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
-- Name model is `Qwen3.5-4B-annotune-v11-dpo.Q6_K.gguf`.
+- Name model is `Qwen3.5-4B-annotune.Q6_K.gguf`.
 
 ## [0.2.3] - 2026-12-06
 
