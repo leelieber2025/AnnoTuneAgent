@@ -1,9 +1,9 @@
 {
  "package": "annotuneagent",
  "pypi_total": 8638,
- "conda_total": 151,
- "total": 8789,
- "updated": "2026-12-12T18:29:03+00:00",
+ "conda_total": 152,
+ "total": 8790,
+ "updated": "2026-12-12T22:16:59+00:00",
  "pypi_daily": {
   "2026-11-09": 295,
   "2026-11-10": 656,
