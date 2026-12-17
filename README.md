@@ -21,6 +21,8 @@ keeps that name, replaces it, or drops it. The marker score can still name
 the cluster when the check drops the proposal. The report keeps the name,
 the check result, and the reason.
 
+![Fine-tuning turns Qwen3.5-4B into the name model. prepare, marker scoring, that model, and a rule-based check turn raw counts into annotated cells.](docs/_static/overview.png)
+
 ## What is fine-tuned
 
 The current name model is one Q6_K GGUF,
