@@ -10,8 +10,8 @@ finish steps 1–3 with just `pip install annotuneagent`. Step 4 is optional.
    title. No model is needed for this.
 4. **Optional: add the name model.** Run `pip install 'annotuneagent[models]'`,
    install `llama-server`, download the weights, and pass `models=` to `run`.
-   On Linux (NVIDIA) and macOS, `run` starts the server for you. On Windows,
-   start AnnoTuneLoader first. See {doc}`tutorials/load_model`.
+   `run` starts the server for you on Linux, macOS, and Windows. See
+   {doc}`tutorials/load_model`.
 5. **Read the result.** Labels are in `adata.obs["annotune_label"]`. The
    returned `report` has the reasons, and `report["review"]` lists the
    clusters worth a second look. {doc}`tutorials/report` explains each field.

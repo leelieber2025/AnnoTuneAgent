@@ -83,6 +83,10 @@ class _Remote:
         raise subprocess.TimeoutExpired(cmd=self.url, timeout=0.0 if timeout is None else timeout)
 
 
+def _is_windows() -> bool:
+    return os.name == "nt"
+
+
 def _alive(pid: int) -> bool:
     """True when ``pid`` is still running.
 
@@ -91,7 +95,7 @@ def _alive(pid: int) -> bool:
     """
     if pid <= 0:
         return False
-    if os.name == "nt":
+    if _is_windows():
         return _windows_alive(pid)
     try:
         os.kill(pid, 0)
@@ -334,13 +338,25 @@ def open_adapters(
         "--port",
         str(port),
     ]
-    proc = subprocess.Popen(
-        command,
-        stdout=log,
-        stderr=subprocess.STDOUT,
-        env=_child_env(binary),
-        start_new_session=True,
-    )
+    if _is_windows():
+        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200) | getattr(
+            subprocess, "CREATE_NO_WINDOW", 0x08000000
+        )
+        proc = subprocess.Popen(
+            command,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            env=_child_env(binary),
+            creationflags=flags,
+        )
+    else:
+        proc = subprocess.Popen(
+            command,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            env=_child_env(binary),
+            start_new_session=True,
+        )
     _SERVER = _runtime(
         proc,
         url=target,
@@ -479,18 +495,32 @@ def release() -> None:
     proc = runtime["proc"]
     log = runtime.get("log")
     if runtime.get("owned") and proc.poll() is None and getattr(proc, "pid", 0) > 0:
-        try:
-            os.killpg(proc.pid, 15)
-        except (ProcessLookupError, PermissionError):
-            pass
-        try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
+        if _is_windows():
             try:
-                os.killpg(proc.pid, 9)
-            except ProcessLookupError:
+                proc.terminate()
+            except OSError:
                 pass
-            proc.wait(timeout=5)
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                proc.wait(timeout=5)
+        else:
+            try:
+                os.killpg(proc.pid, 15)
+            except (ProcessLookupError, PermissionError):
+                pass
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, 9)
+                except ProcessLookupError:
+                    pass
+                proc.wait(timeout=5)
     if log is not None:
         log.close()
     if not runtime.get("owned"):
@@ -918,10 +948,12 @@ def _child_env(binary: str) -> dict[str, str]:
     libs = [str(root)]
     parent = root.parent
     libs.extend(str(path) for path in parent.glob("cudart-*") if path.is_dir())
-    previous = env.get("LD_LIBRARY_PATH")
+    var = "PATH" if _is_windows() else "LD_LIBRARY_PATH"
+    sep = ";" if _is_windows() else ":"
+    previous = env.get(var)
     if previous:
         libs.append(previous)
-    env["LD_LIBRARY_PATH"] = ":".join(libs)
+    env[var] = sep.join(libs)
     return env
 
 

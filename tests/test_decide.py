@@ -165,6 +165,55 @@ def test_t_subtype_without_a_receptor_is_not_a_hit():
     assert [item["name"] for item in payload["dictionary_hits"]] == ["monocyte"]
 
 
+def test_one_positive_gene_does_not_crowd_out_two():
+    from annotuneagent.decide import ranked_payload
+
+    hypotheses = [Hypothesis(f"type {i}", positive=(f"A{i}", f"B{i}")) for i in range(12)]
+    hypotheses.append(Hypothesis("erythroblast", positive=("HBB",)))
+    order = [("HBB", 30.0)]
+    pct = {"HBB": 0.95}
+    for i in range(12):
+        order.extend([(f"A{i}", 2.0), (f"B{i}", 1.5)])
+        pct[f"A{i}"] = 0.8
+        pct[f"B{i}"] = 0.7
+    payload = ranked_payload(order, pct, hypotheses, species="human", tissue="retina")
+    names = [item["name"] for item in payload["dictionary_hits"]]
+    assert "erythroblast" not in names
+    assert len(names) == 12
+
+
+def test_tissue_page_keeps_a_one_gene_retina_type():
+    from annotuneagent.decide import ranked_payload
+
+    payload = ranked_payload(
+        [("ONECUT1", 4.0), ("GYPA", 8.0), ("RBPMS", 3.0), ("SNCG", 2.5)],
+        {"ONECUT1": 0.7, "GYPA": 0.9, "RBPMS": 0.8, "SNCG": 0.75},
+        [
+            Hypothesis("retina horizontal cell", positive=("ONECUT1",)),
+            Hypothesis("erythroblast", positive=("GYPA",)),
+            Hypothesis("retinal ganglion cell", positive=("RBPMS", "SNCG")),
+        ],
+        species="human",
+        tissue="retina",
+    )
+    names = [item["name"] for item in payload["dictionary_hits"]]
+    assert names[0] == "retinal ganglion cell"
+    assert "retina horizontal cell" in names
+    assert "erythroblast" not in names
+
+
+def test_one_positive_type_remains_when_it_is_the_only_candidate():
+    from annotuneagent.decide import ranked_payload
+
+    payload = ranked_payload(
+        [("HBB", 5.0)],
+        {"HBB": 0.9},
+        [Hypothesis("erythroblast", positive=("HBB",))],
+        species="human",
+    )
+    assert [item["name"] for item in payload["dictionary_hits"]] == ["erythroblast"]
+
+
 def test_name_outside_the_hit_list_abstains():
     text = '{"action": "retest", "names": ["NK cell"]}'
     assert parse_decision(text, {"sensory neuron"}).action == "escalate"

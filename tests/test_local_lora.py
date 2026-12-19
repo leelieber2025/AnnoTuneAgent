@@ -343,7 +343,7 @@ def test_http_description_must_be_readable(monkeypatch, tmp_path):
 
 
 def test_alive_on_windows_does_not_signal(monkeypatch):
-    monkeypatch.setattr(ll.os, "name", "nt")
+    monkeypatch.setattr(ll, "_is_windows", lambda: True)
     monkeypatch.setattr(ll, "_windows_alive", lambda pid: pid == 7)
 
     def boom(*_a, **_k):
@@ -407,3 +407,54 @@ def test_state_in_a_shared_directory_is_not_read(tmp_path, monkeypatch):
     monkeypatch.setattr(ll, "_STATE", shared / "state.json")
     with pytest.raises(RuntimeError, match="not private"):
         ll._read_state()
+
+
+def test_starts_and_releases_on_windows_without_posix_calls(monkeypatch, tmp_path):
+    base = tmp_path / "base.gguf"
+    base.write_bytes(b"x")
+    fake_bin = tmp_path / "llama-b12180" / "llama-server.exe"
+    fake_bin.parent.mkdir()
+    fake_bin.write_bytes(b"")
+    cudart = tmp_path / "cudart-llama"
+    cudart.mkdir()
+
+    monkeypatch.setattr(ll, "_is_windows", lambda: True)
+    monkeypatch.setattr(ll, "_health_ok", lambda url: False)
+    monkeypatch.setattr(ll, "_models_ok", lambda url: False)
+    monkeypatch.setattr(ll, "_loaded_servers", lambda: [])
+    monkeypatch.setattr(ll, "_binary", lambda: str(fake_bin))
+    monkeypatch.setattr(ll, "_wait_ready", lambda *args: None)
+
+    seen = {}
+    events: list[str] = []
+
+    class _WinProc(_Proc):
+        def terminate(self) -> None:
+            events.append("terminate")
+            self.returncode = 0
+
+        def kill(self) -> None:
+            events.append("kill")
+            self.returncode = 1
+
+    def fake_popen(cmd, **kwargs):
+        seen["cmd"] = cmd
+        seen["kwargs"] = kwargs
+        return _WinProc(456)
+
+    def boom(*_args, **_kwargs):
+        raise AssertionError("os.killpg")
+
+    monkeypatch.setattr(ll.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(ll.os, "killpg", boom, raising=False)
+
+    ll.open_adapters({}, gguf=str(base), tokenizer="/tok", ctx=3072)
+    assert "start_new_session" not in seen["kwargs"]
+    assert seen["kwargs"]["creationflags"] == (0x00000200 | 0x08000000)
+    env_path = seen["kwargs"]["env"]["PATH"].split(";")
+    assert str(fake_bin.parent.resolve()) in env_path
+    assert str(cudart.resolve()) in env_path
+
+    ll.release()
+    assert events == ["terminate"]
+    assert ll._SERVER is None

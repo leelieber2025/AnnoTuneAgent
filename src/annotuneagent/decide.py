@@ -299,6 +299,25 @@ def _fmt_gene(gene: str, logfc: float, pct_in: float, pct_out: float) -> dict[st
     }
 
 
+_MARKER_SCOPE: dict[tuple[str, str], str] | None = None
+
+
+def _marker_scope(species: str, name: str) -> str | None:
+    """Tissue page for a dictionary type. ``any`` is the core dictionary."""
+    global _MARKER_SCOPE
+    if not species:
+        return None
+    if _MARKER_SCOPE is None:
+        from .markers import load_entries
+
+        _MARKER_SCOPE = {(entry.species, entry.cell_type): entry.scope for entry in load_entries()}
+    return _MARKER_SCOPE.get((species, name))
+
+
+def _tissue_pages(tissue: str) -> set[str]:
+    return {part.strip() for part in str(tissue or "").split(",") if part.strip()}
+
+
 def ranked_payload(
     order: list[tuple[str, float]],
     pct: dict[str, float],
@@ -342,7 +361,7 @@ def ranked_payload(
         for gene, change in order[:GENE_HEAD]
     ]
 
-    scored: list[tuple[float, str, dict[str, object]]] = []
+    scored: list[tuple[float, str, dict[str, object], bool, bool]] = []
     for item in hypotheses:
         pos_hit: list[str] = []
         low_pos: list[str] = []
@@ -421,10 +440,34 @@ def ranked_payload(
         }
         if unmeasured_pos:
             entry["unmeasured_pos"] = unmeasured_pos
-        scored.append((score, item.name, entry))
+        pages = _tissue_pages(tissue)
+        scope = _marker_scope(species, item.name)
+        tissue_page = bool(pages) and scope in pages
+        # One positive gene on a core or other-page type was enough to take a
+        # slot on retina. Those types need two positive markers. A tissue-page
+        # type can still enter on one gene. Core one-gene types stay only when
+        # the page itself contributed no candidate.
+        other_page = scope not in (None, "any") and scope not in pages
+        if pages and other_page and len(pos_hit) < 2:
+            continue
+        core_single = bool(pages) and scope == "any" and len(pos_hit) < 2
+        scored.append((score, item.name, entry, tissue_page, core_single))
 
-    scored.sort(key=lambda row: (-row[0], row[1]))
-    hits = [entry for _, _, entry in scored[:MAX_HITS]]
+    def _rank(row: tuple[float, str, dict[str, object], bool, bool]) -> tuple[object, ...]:
+        score, name, entry, on_page, _core_single = row
+        positives = entry["pos_hit"]
+        n_pos = len(positives) if isinstance(positives, list) else 0
+        return (0 if on_page else 1, 0 if n_pos >= 2 else 1, -score, name)
+
+    primary = [row for row in scored if not row[4]]
+    filler = [row for row in scored if row[4]]
+    primary.sort(key=_rank)
+    filler.sort(key=lambda row: (-row[0], row[1]))
+    if any(row[3] for row in primary):
+        chosen = primary[:MAX_HITS]
+    else:
+        chosen = (primary + filler)[:MAX_HITS]
+    hits = [entry for _, _, entry, _, _ in chosen]
 
     seen = {str(item["g"]) for item in top_genes}
     for hit in hits:

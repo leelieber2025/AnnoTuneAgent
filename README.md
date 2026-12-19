@@ -77,9 +77,8 @@ pip install annotuneagent
 ```
 
 Local GGUF models need `pip install 'annotuneagent[models]'`, which installs
-the tokenizer stack (`transformers` and `jinja2`). On Linux (NVIDIA) and
-macOS, `run` starts `llama-server` for you. On Windows, start
-[AnnoTuneLoader](https://github.com/leelieber2025/AnnoTuneLoader) first.
+the tokenizer stack (`transformers` and `jinja2`). `run` starts `llama-server`
+for you on Linux, macOS, and Windows.
 Without a model, `run` still works from the marker score alone. Optional methods:
 AmbiDose (`denoise=True`, [install](https://github.com/leelieber2025/AmbiDose)),
 scVI and SOLO (`annotuneagent[scvi]`), scFair (`annotuneagent[scfair]`),
@@ -184,12 +183,12 @@ retests and subclustering. The default remains full-panel scoring.
 
 ## Status
 
-**0.2.3 (Beta).** Import as `import annotuneagent as ata`.
+**0.2.4 (Beta).** Import as `import annotuneagent as ata`.
 
 ## Citation
 
 For the software record, cite the [Zenodo DOI](https://doi.org/10.5281/zenodo.24092828).
-Pin the package version used in the analysis, for example `annotuneagent==0.2.3`.
+Pin the package version used in the analysis, for example `annotuneagent==0.2.4`.
 
 ## License
 

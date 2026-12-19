@@ -4,9 +4,13 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-19
+
 ### Changed
 
 - Name model is `Qwen3.5-4B-annotune.Q6_K.gguf`.
+- Launch and stop local `llama-server.exe` directly on Windows (`CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`, `PATH` DLL lookup, and `proc.terminate()`), keeping `AnnoTuneLoader` as an optional GUI fallback in docs.
+- Prioritize tissue-page and multi-positive candidates in `ranked_payload` so one-gene core or other-page types do not crowd out tissue-page hits.
 
 ## [0.2.3] - 2026-12-06
 
