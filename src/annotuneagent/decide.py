@@ -216,7 +216,13 @@ def wilcoxon_order(adata, cluster_key: str) -> dict[str, list[tuple[str, float]]
     labels = adata.obs[cluster_key].astype(str)
     counts = labels.value_counts()
     matrix = adata.X
-    signature = (cluster_key, tuple(labels), id(matrix), _matrix_token(matrix))
+    signature = (
+        cluster_key,
+        tuple(labels),
+        tuple(map(str, adata.var_names)),
+        id(matrix),
+        _matrix_token(matrix),
+    )
     cache_key = id(adata)
     cached = _WILCOXON.get(cache_key)
     if cached is not None and cached[0]() is adata and cached[1] == signature:
@@ -779,8 +785,10 @@ def _negative_severe(row: dict | None) -> bool:
 def _low_positive_specific(row: dict) -> bool:
     pin = float(row["pct_in"])
     pout = float(row.get("pct_out", 0.0))
+    # With a CP10K pseudocount of 1, a gene in 8-25% of the cells rarely reaches
+    # LOW_POS_MIN_LOGFC. The detection limits already make it specific.
     return (
-        float(row["logfc"]) > LOW_POS_MIN_LOGFC
+        float(row["logfc"]) > 0
         and LOW_POS_MIN_PCT_IN <= pin < NEGATIVE_PRESENT_PCT
         and pout <= LOW_POS_MAX_PCT_OUT
         and (pin - pout) >= LOW_POS_MIN_PCT_DIFF

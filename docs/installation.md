@@ -13,7 +13,7 @@ import annotuneagent as ata
 print(ata.__version__)
 ```
 
-The version is set in `src/annotuneagent/_version.py` (currently **0.2.4**).
+The version is set in `src/annotuneagent/_version.py` (currently **0.2.5**).
 
 From a checkout:
 
@@ -38,8 +38,8 @@ package. These are optional:
 | `scfair>=0.8` | scFair gene selection (`scfair=True`) | `pip install 'annotuneagent[scfair]'` |
 | `transformers` | Tokenizer loader for local GGUF models | `pip install 'annotuneagent[models]'` |
 
-If you select an optional method and its package is missing, `prepare` prints
-the install command and leaves the matrix unchanged. ComBat is part of Scanpy.
+If you select an optional method and its package is missing, `prepare` raises
+`ImportError` with the install command. ComBat is part of Scanpy.
 
 ## Model weights
 

@@ -668,6 +668,12 @@ def _materialize(sample: _Sample, root: Path) -> Path:
     folder = root / sample.gsm
     folder.mkdir(parents=True, exist_ok=True)
     h5 = _choose_h5(sample)
+    roles = [_role(_filename(url)) for url in sample.files]
+    if roles.count("matrix.mtx.gz") > 1:
+        names = ", ".join(
+            _filename(url) for url in sample.files if _role(_filename(url)) == "matrix.mtx.gz"
+        )
+        raise ValueError(f"{sample.gsm} ({sample.title}) has more than one mtx matrix: {names}")
     found = False
     for url in sample.files:
         name = _stored_name(_filename(url))
@@ -687,6 +693,13 @@ def _materialize(sample: _Sample, root: Path) -> Path:
 
 def _read_folder(folder: Path) -> AnnData:
     h5 = folder / "matrix.h5"
+    if (folder / "matrix.mtx.gz").is_file() and _is_legacy(folder / "features.tsv.gz"):
+        for name in ("matrix.mtx", "barcodes.tsv", "features.tsv"):
+            packed = folder / f"{name}.gz"
+            if packed.is_file() and not (folder / name).is_file():
+                with gzip.open(packed, "rb") as source, (folder / name).open("wb") as out:
+                    shutil.copyfileobj(source, out)
+        return _read_plain_mtx(folder)
     if (folder / "matrix.mtx.gz").is_file():
         return sc.read_10x_mtx(folder, var_names="gene_symbols", make_unique=True)
     if (folder / "matrix.mtx").is_file():
@@ -694,6 +707,14 @@ def _read_folder(folder: Path) -> AnnData:
     if h5.is_file():
         return sc.read_10x_h5(h5)
     raise FileNotFoundError(f"{folder} has no matrix.mtx.gz or matrix.h5")
+
+
+def _is_legacy(features: Path) -> bool:
+    """Cell Ranger 2 gene tables have two columns and no feature type."""
+    if not features.is_file():
+        return False
+    with gzip.open(features, "rt") as handle:
+        return handle.readline().count("\t") < 2
 
 
 def _read_plain_mtx(folder: Path) -> AnnData:

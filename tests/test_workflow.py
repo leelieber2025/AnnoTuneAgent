@@ -1933,8 +1933,11 @@ def test_report_lists_missing_genes_and_review_order():
     assert {row["cluster"] for row in report["clusters"]} == {"0", "1"}
     assert report["review"] == []
     label_map = load_map(ontology_dir() / "ontology_map.jsonl")
-    pending = _ontology_note(label_map, "B cell", "human")
-    assert pending["cl_id"] == "CL:0000236"
+    reviewed = _ontology_note(label_map, "B cell", "human")
+    assert reviewed["cl_id"] == "CL:0000236"
+    assert reviewed["status"] == "reviewed"
+    assert reviewed["pending"] is False
+    pending = _ontology_note(label_map, "general capillary endothelial cell", "human")
     assert pending["status"] == "proposed"
     assert pending["pending"] is True
     assert _ontology_note(label_map, "not a cell", "human") == {"status": "unmapped"}
@@ -3135,7 +3138,7 @@ def test_a_ribosomal_cluster_with_no_title_is_removed(monkeypatch):
         "hint": None,
     }
     resolved = {"13": {"13": "granulocyte-monocyte progenitor"}}
-    _drop_ribosomal_clusters(adata, "leiden", [blank, other_blank, named], resolved)
+    _drop_ribosomal_clusters(adata, "leiden", [blank, other_blank, named], resolved, drop=True)
     assert blank["final_reason"] == "low_quality"
     assert blank["hint"] == "ribosomal genes only"
     assert blank["cells_removed"] == 10

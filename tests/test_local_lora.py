@@ -240,7 +240,7 @@ def test_package_imports_where_os_has_no_getuid():
 
     code = "import os; del os.getuid; import annotuneagent, annotuneagent.local_lora"
     src = str(Path(ll.__file__).resolve().parents[1])
-    env = {**os.environ, "PYTHONPATH": src}
+    env = {**os.environ, "PYTHONPATH": src, "USER": os.environ.get("USER") or "test"}
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
     assert done.returncode == 0, done.stderr
 

@@ -4,6 +4,29 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-21
+
+### Changed
+
+- The check rule reads the same fold change as the marker score (pseudocount 1 at CP10K). The name-model payload is unchanged.
+- `run` flags ribosomal-only clusters and keeps their cells. `drop_ribosomal=True` removes them.
+- `prepare` raises `ImportError` when a selected optional package is missing.
+- Dictionary parents count as lineage when Cell Ontology does not link the two names.
+- Human naive CD4 and CD8 T cell panels include `CD4` and `CD8A`/`CD8B`.
+
+### Fixed
+
+- Install scikit-image for Scrublet through `scanpy[scrublet]`.
+- Scrublet calls follow the cells when barcodes repeat across samples.
+- An empty cell no longer turns off the mitochondrial and top-gene QC rules.
+- Raw counts with a leftover `uns["log1p"]` are rejected.
+- The Wilcoxon cache is rebuilt when `var_names` change.
+- Read gzipped two-column GEO gene tables, and refuse a sample with two mtx matrices.
+- `run` rejects repeated cell names before scoring.
+- Sparse specific markers still support a name in the check rule.
+- A flagged ribosomal cluster keeps its gene query and is listed in `report["review"]`.
+- HBEGF and RPS6K genes are no longer counted as hemoglobin or ribosomal genes.
+
 ## [0.2.4] - 2026-12-19
 
 ### Changed

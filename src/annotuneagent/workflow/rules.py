@@ -706,6 +706,48 @@ def _check_agreed(record: dict) -> bool:
     return False
 
 
+_DICT_PARENTS: dict[str, dict[str, str]] = {}
+
+
+def _dictionary_parents(species: str | None) -> dict[str, str]:
+    if not species:
+        return {}
+    key = species.casefold()
+    cached = _DICT_PARENTS.get(key)
+    if cached is None:
+        from ..markers import load_entries
+
+        cached = {
+            entry.cell_type: entry.parent
+            for entry in load_entries()
+            if entry.species.casefold() == key and entry.parent
+        }
+        _DICT_PARENTS[key] = cached
+    return cached
+
+
+def _dict_is_descendant(finer: str, coarser: str, species: str | None) -> bool:
+    if not finer or not coarser or finer == coarser:
+        return False
+    parents = _dictionary_parents(species)
+    current = parents.get(finer)
+    seen: set[str] = {finer}
+    while current and current not in seen:
+        if current == coarser:
+            return True
+        seen.add(current)
+        current = parents.get(current)
+    return False
+
+
+def _dict_siblings(left: str, right: str, species: str | None) -> bool:
+    if not left or not right or left == right:
+        return False
+    parents = _dictionary_parents(species)
+    parent = parents.get(left)
+    return bool(parent) and parent == parents.get(right)
+
+
 def _split_against(name: str, candidate: str, record: dict, species, dag, label_map) -> bool:
     """True when ``candidate`` is outside the lineage of ``name``.
 
@@ -715,6 +757,8 @@ def _split_against(name: str, candidate: str, record: dict, species, dag, label_
         return False
     if not _check_agreed(record):
         return True
+    if _dict_siblings(name, candidate, species):
+        return False
     if not species or dag is None or label_map is None:
         return True
     from ..granularity.relations import relation
@@ -724,6 +768,8 @@ def _split_against(name: str, candidate: str, record: dict, species, dag, label_
 
 def _same_lineage(left: str, right: str, species, dag, label_map) -> bool:
     if left == right:
+        return True
+    if _dict_is_descendant(left, right, species) or _dict_is_descendant(right, left, species):
         return True
     if not species or dag is None or label_map is None:
         return False
@@ -746,6 +792,8 @@ def _finest(names: list[str], species, dag, label_map) -> list[str]:
 
 
 def _is_descendant(finer: str, coarser: str, species, dag, label_map) -> bool:
+    if _dict_is_descendant(finer, coarser, species):
+        return True
     if not species or dag is None or label_map is None:
         return False
     from ..granularity.relations import relation

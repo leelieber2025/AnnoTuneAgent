@@ -18,7 +18,7 @@ class Hypothesis:
     0, so a missing identity gene dilutes genes that are shared with other
     types. ``support`` genes add their fold change when enriched and do not
     lower the score when absent. ``negative`` genes should not be detected. An
-    enriched negative gene is a reference: it lowers the score by half of its
+    enriched negative gene is a reference: it lowers the score by a quarter of its
     fold change divided by the number of positive genes. Absence of a negative
     gene is not evidence for the label. ``requires_any`` lists genes of which at
     least one must be detected in 25% of the cluster. Otherwise this name cannot win.

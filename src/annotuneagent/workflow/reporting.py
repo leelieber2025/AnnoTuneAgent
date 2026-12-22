@@ -61,7 +61,7 @@ def _attach_queries(
         dag, label_map, _known = _lineage_resources(species)
     by_name = {item.name: item for item in hypotheses}
     for record in pending:
-        if record.get("final_status") == "removed" or record.get("final_reason") == "low_quality":
+        if record.get("final_status") == "removed":
             continue
         text = _record_query(
             adata,
@@ -391,6 +391,7 @@ def _cluster_row(record, cluster, present, label, species, label_map) -> dict[st
         "label": label,
         "hint": record.get("hint"),
         "query": record.get("query"),
+        "status": record.get("final_status"),
         "reason": record.get("final_reason"),
         "ontology": _ontology_note(label_map, label, species),
     }
@@ -421,7 +422,7 @@ def _review_rows(clusters: list[dict[str, object]]) -> list[dict[str, object]]:
 def _review_priority(row: dict[str, object]) -> int | None:
     reason = str(row.get("reason") or "")
     hint = str(row.get("hint") or "")
-    if reason == "low_quality":
+    if row.get("status") == "removed":
         return None
     if (
         reason

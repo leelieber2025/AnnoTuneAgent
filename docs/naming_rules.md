@@ -51,12 +51,13 @@ written or withheld. Those fields stay on the report.
   single labeled neighbor carries at least 50% of the cluster's outgoing
   high-dimensional kNN connectivity (`obsp["connectivities"]`), a read-only
   `nearest kNN neighbor` hint is recorded.
-- `low_quality`: a cluster is removed only when it has no title of its own,
+- `low_quality`: a cluster is flagged only when it has no title of its own,
   no detected dictionary program (`program_on`), and at least half of its 20
   leading enriched genes are ribosomal proteins detected in at least 70% of
   the other cells. The hint is `ribosomal genes only`. A missing title does
-  not remove a cluster. A high ribosomal count share does not remove a cluster
-  that already has a title or a detected cell-type program.
+  not flag a cluster. A high ribosomal count share does not flag a cluster
+  that already has a title or a detected cell-type program. The cells stay in
+  `adata` unless `run(..., drop_ribosomal=True)` is set.
 
 `report["queue"]` lists clusters that still have at least one cell without a
 title. A cluster whose cells are all named, including by a subcluster split,

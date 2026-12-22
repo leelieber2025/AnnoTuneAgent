@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import sys
 
 import numpy as np
@@ -325,9 +326,11 @@ def _connectivity_ratios(labels: np.ndarray, adjacency) -> dict[str, list[tuple[
     return result
 
 
+_RIBO_RE = re.compile(r"^rp(?:s(?:a|\d+(?:[axyl]\d*|rt)?)|l(?:p\d|\d+(?:al|[al]\d*)?))$")
+
+
 def _ribosomal_gene(gene: str) -> bool:
-    folded = str(gene).casefold()
-    return folded.startswith(("rps", "rpl"))
+    return bool(_RIBO_RE.match(str(gene).casefold()))
 
 
 def _ribosomal_signature(adata: AnnData, cluster: str) -> bool:
@@ -386,14 +389,15 @@ def _drop_ribosomal_clusters(
     species=None,
     tissue=None,
     hypotheses=None,
+    drop: bool = False,
 ) -> None:
-    """Remove an untitled cluster whose only enrichment is shared ribosomal genes.
+    """Flag (or remove when ``drop=True``) an untitled ribosomal-only cluster.
 
-    A missing title does not remove a cluster. The cells are removed only when
-    that cluster also has no program of its own in the leading genes and no
-    detected dictionary program. A cluster that already has a written title
-    stays. The enriched-gene paragraph is stored before the cells leave, so
-    the report still prints it.
+    A missing title does not flag a cluster. The cluster is flagged only when
+    it also has no program of its own in the leading genes and no detected
+    dictionary program. A cluster that already has a written title stays.
+    When ``drop=True``, the cells are removed from ``adata`` and the
+    enriched-gene paragraph is stored before the cells leave.
     """
     try:
         _wf().wilcoxon_order(adata, cluster_key)
@@ -414,35 +418,43 @@ def _drop_ribosomal_clusters(
         if not _ribosomal_signature(adata, cluster):
             continue
         hit = labels == cluster
-        removed = int(hit.sum())
-        if removed == 0:
+        matched = int(hit.sum())
+        if matched == 0:
             continue
-        mask |= hit
         record["written_label"] = None
-        record["final_status"] = "removed"
         record["final_reason"] = "low_quality"
         record["hint"] = "ribosomal genes only"
-        record["cells_removed"] = removed
         resolved.pop(cluster, None)
-        text = _record_query(
-            adata,
-            cluster_key,
-            record,
-            by_name,
-            species,
-            tissue,
-            dag,
-            label_map,
-            cells=removed,
-        )
-        if text:
-            record["query"] = text
-        logger.info(
-            "run  drop low-quality  cluster %s  %d cells, ribosomal genes only",
-            cluster,
-            removed,
-        )
-    if mask.any():
+        if drop:
+            mask |= hit
+            record["final_status"] = "removed"
+            record["cells_removed"] = matched
+            text = _record_query(
+                adata,
+                cluster_key,
+                record,
+                by_name,
+                species,
+                tissue,
+                dag,
+                label_map,
+                cells=matched,
+            )
+            if text:
+                record["query"] = text
+            logger.info(
+                "run  drop low-quality  cluster %s  %d cells, ribosomal genes only",
+                cluster,
+                matched,
+            )
+        else:
+            record["final_status"] = "review"
+            logger.info(
+                "run  flag low-quality  cluster %s  %d cells, ribosomal genes only",
+                cluster,
+                matched,
+            )
+    if drop and mask.any():
         adata._inplace_subset_obs(~mask)
         column = adata.obs[cluster_key]
         if isinstance(column.dtype, pd.CategoricalDtype):

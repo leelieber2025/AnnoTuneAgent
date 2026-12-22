@@ -29,9 +29,20 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 _TASKS = ("name",)
+
+
 # One private directory per user, so two users never share a state file or a log.
 # os.getuid does not exist on Windows. The package must still import there.
-_USER = str(os.getuid()) if hasattr(os, "getuid") else getpass.getuser()
+def _current_user() -> str:
+    if hasattr(os, "getuid"):
+        return str(os.getuid())
+    try:
+        return getpass.getuser()
+    except (OSError, KeyError):
+        return "user"
+
+
+_USER = _current_user()
 _RUN_DIR = (
     Path(os.environ["XDG_RUNTIME_DIR"]) / "annotune"
     if os.environ.get("XDG_RUNTIME_DIR")

@@ -83,10 +83,10 @@ def test_missing_optional_package_prints_install_and_keeps_counts(
     adata = _counts()
     adata.obs["sample"] = ["a"] * 40 + ["b"] * 40
     before = adata.X.copy()
-    out = prepare(adata, species="human", batch_key="sample", **kwargs)
-    assert out is adata
+    with pytest.raises(ImportError) as exc_info:
+        prepare(adata, species="human", batch_key="sample", **kwargs)
     assert np.array_equal(adata.X, before)
-    text = capsys.readouterr().out
+    text = str(exc_info.value)
     for name in names:
         assert f"{name} is not installed. Install it with:" in text
 

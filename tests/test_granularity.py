@@ -126,7 +126,8 @@ def test_snapshot_paths_match_the_documented_examples():
 
     assert relation("CD56dim NK cell", "NK cell", "mouse", dag, label_map)["relation"] == "unmapped"
     assert relation(None, "NK cell", "human", dag, label_map)["relation"] == "abstain"
-    assert label_map.lookup("NK cell", "human", formal=True) is None
+    assert label_map.lookup("NK cell", "human", formal=True) is not None
+    assert label_map.lookup("general capillary endothelial cell", "human", formal=True) is None
 
 
 def test_same_cl_does_not_count_as_string_exact():

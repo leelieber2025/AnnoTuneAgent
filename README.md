@@ -82,8 +82,8 @@ for you on Linux, macOS, and Windows.
 Without a model, `run` still works from the marker score alone. Optional methods:
 AmbiDose (`denoise=True`, [install](https://github.com/leelieber2025/AmbiDose)),
 scVI and SOLO (`annotuneagent[scvi]`), scFair (`annotuneagent[scfair]`),
-Harmony, and Scanorama. If you select one that is missing, `prepare` prints
-the install command and leaves the matrix unchanged. See
+Harmony, and Scanorama. If you select one that is missing, `prepare` raises
+`ImportError` with the install command. See
 [Installation](docs/installation.md).
 
 From a checkout:
@@ -183,12 +183,12 @@ retests and subclustering. The default remains full-panel scoring.
 
 ## Status
 
-**0.2.4 (Beta).** Import as `import annotuneagent as ata`.
+**0.2.5 (Beta).** Import as `import annotuneagent as ata`.
 
 ## Citation
 
 For the software record, cite the [Zenodo DOI](https://doi.org/10.5281/zenodo.24092828).
-Pin the package version used in the analysis, for example `annotuneagent==0.2.4`.
+Pin the package version used in the analysis, for example `annotuneagent==0.2.5`.
 
 ## License
 

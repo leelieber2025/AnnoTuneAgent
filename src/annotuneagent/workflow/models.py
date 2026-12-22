@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import http.client
 import logging
 import os
 import sys
@@ -26,10 +27,9 @@ from ..decide import (
     hit_names,
     name_grammar,
     parse_decision,
-    rank_measurements,
     wilcoxon_order,
 )
-from ..evidence import cluster_mask
+from ..evidence import cluster_mask, marker_statistics, resolve_gene_aliases
 from ..hypotheses import Hypothesis
 from ..local_lora import complete as _ORIGINAL_COMPLETE
 from .rules import _lineage_resources, settle_cluster
@@ -104,7 +104,40 @@ def _failure_text(exc: BaseException) -> str:
 
 
 def _is_runtime_failure(exc: BaseException) -> bool:
-    return isinstance(exc, (OSError, ValueError, RuntimeError))
+    return isinstance(exc, (OSError, ValueError, RuntimeError, http.client.HTTPException))
+
+
+def _declared_genes(hypotheses: list[Hypothesis], present: set[str]) -> list[str]:
+    declared = list(
+        dict.fromkeys(
+            gene for item in hypotheses for gene in (*item.positive, *item.support, *item.negative)
+        )
+    )
+    resolved = resolve_gene_aliases(declared, present)
+    return list(dict.fromkeys(resolved.values()))
+
+
+def _check_measurements(
+    adata,
+    masks: list[Any],
+    genes: list[str],
+) -> list[dict[str, dict[str, float | str]]]:
+    """Marker measurements using the same pseudocount=1 logFC as evidence scoring."""
+    stats = marker_statistics(adata, masks, genes)
+    out: list[dict[str, dict[str, float | str]]] = []
+    for cluster_stats in stats:
+        out.append(
+            {
+                gene: {
+                    "gene": gene,
+                    "logfc": float(row[4]),
+                    "pct_in": float(row[0]),
+                    "pct_out": float(row[1]),
+                }
+                for gene, row in cluster_stats.items()
+            }
+        )
+    return out
 
 
 def _open_local(models: ModelChain) -> bool:
@@ -213,6 +246,25 @@ def _run_models(
             for index, future in futures.items():
                 invoked[index] = future.result()
 
+    present_genes = set(map(str, adata.var_names))
+    base_genes = _declared_genes(kept, present_genes)
+    base_measurements: dict[str, dict[str, dict[str, float | str]]] = {}
+    valid_clusters: list[str] = []
+    valid_masks: list[Any] = []
+    for _index, cluster, _payload in selected:
+        mask = cluster_mask(adata, cluster_key, cluster)
+        count = int(mask.sum())
+        if 0 < count < adata.n_obs:
+            valid_clusters.append(cluster)
+            valid_masks.append(mask)
+    if valid_masks:
+        for cluster, measured in zip(
+            valid_clusters,
+            _check_measurements(adata, valid_masks, base_genes),
+            strict=True,
+        ):
+            base_measurements[cluster] = measured
+
     for index, cluster, payload in selected:
         record = records[index]
         logger.info("run  models  cluster %s ...", cluster)
@@ -237,15 +289,12 @@ def _run_models(
                     "names": [] if decision is None else list(decision.names),
                 }
             )
-        try:
-            _positive, measurements = rank_measurements(adata, cluster)
-        except (KeyError, TypeError, ValueError):
-            measurements = None
+        measurements = dict(base_measurements[cluster]) if cluster in base_measurements else None
         added: list[Hypothesis] = []
         if name is not None and record.get("status") != "label":
             proposal = Decision("retest", (name,))
             added = _retest_hypotheses(proposal, pool, set(kept_names(kept)))
-            added, _ = _in_matrix(added, set(map(str, adata.var_names)))
+            added, _ = _in_matrix(added, present_genes)
             if added:
                 found.extend(added)
                 updated = _annotate(
@@ -264,6 +313,15 @@ def _run_models(
                 record = updated
                 if record.get("status") == "label":
                     resolved[cluster] = {cluster: str(record["cell_type"])}
+                if measurements is not None:
+                    extra_genes = [
+                        gene
+                        for gene in _declared_genes(added, present_genes)
+                        if gene not in measurements
+                    ]
+                    if extra_genes:
+                        mask = cluster_mask(adata, cluster_key, cluster)
+                        measurements.update(_check_measurements(adata, [mask], extra_genes)[0])
         ranking = [dict(row) for row in record.get("ranking") or []]
         open_rows = [row for row in ranking if row.get("eligible") is not False]
         top = str(open_rows[0]["name"]) if open_rows else None

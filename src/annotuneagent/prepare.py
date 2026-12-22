@@ -5,8 +5,8 @@
 
 AmbiDose ambient subtraction is off unless ``denoise`` is set, and then it
 needs the unfiltered droplet matrix. Harmony, Scanorama, scVI, scFair, and
-AmbiDose are optional: a missing package prints an install line and prepare
-returns the same matrix. Highly variable genes are Scanpy
+AmbiDose are optional: a missing package raises ``ImportError`` with the
+install line. Highly variable genes are Scanpy
 ``seurat_v3`` and the Leiden resolution is 0.4. ``scfair=True`` uses scFair
 for both. Batch correction defaults to none. Harmony, ComBat, Scanorama and
 scVI change the neighbor representation. ``X`` stays log1p.
@@ -44,10 +44,13 @@ _MT_NMADS = 3.0
 _MT_MIN_PCT = 8.0
 _TOP_GENES = 20
 _PCA_CAP = 50
-_RIBO = {"human": ("RPS", "RPL"), "mouse": ("Rps", "Rpl", "RPS", "RPL")}
+_RIBO = {
+    "human": r"^RP(?:S(?:A|\d+(?:[AXYL]\d*)?)|L(?:P\d|\d+(?:AL|[AL]\d*)?))$",
+    "mouse": r"^(?:RP|Rp)(?:[Ss](?:[Aa]|\d+(?:[AaXxYyLl]\d*|[Rr][Tt])?)|[Ll](?:[Pp]\d|\d+(?:[Aa][Ll]|[AaLl]\d*)?))$",
+}
 _HB = {
-    "human": r"^HB[ABDEGMQZ]",
-    "mouse": r"^(?:HB|Hb)[ABDEGMQZabdegmqz]",
+    "human": r"^HB(?:A[12]|B|D|E1|G[12]|M|Q1|Z)$",
+    "mouse": r"^(?:HB|Hb)(?:[Aa][12]?-[AaXx]\d?|[Bb]-[BbYy][HhSsTt\d]{0,2}|[Qq]1[AaBb]?|[Aa][12]|[BbDd]|[Ee]1|[Gg][12]|[Mm]|[Qq]1|[Zz])$",
 }
 _BATCH_CORRECTION = ("none", "harmony", "combat", "scanorama", "scvi", "scvi+harmony")
 _NORMS = ("log1p", "shifted")
@@ -196,13 +199,15 @@ def prepare(
         raise ValueError(RAW_REQUIRED)
     if correction in ("harmony", "combat", "scanorama", "scvi+harmony"):
         _require_batches(adata, batch_key)
-    if install_hint(
+    missing = _missing_optional(
         batch_correction=batch_correction,
         doublet_method=doublet_method,
         scfair=scfair,
         denoise=denoise,
-    ):
-        return adata
+    )
+    if missing:
+        lines = [f"{name} is not installed. Install it with: {_OPTIONAL[name]}" for name in missing]
+        raise ImportError("\n".join(lines))
     n_in = int(adata.n_obs)
     n_genes_in = int(adata.n_vars)
     started = time.perf_counter()
@@ -810,7 +815,7 @@ def _filter_qc(
 ) -> dict:
     names = adata.var_names.astype(str)
     adata.var["mt"] = names.str.startswith(_MT[species])
-    adata.var["ribo"] = names.str.startswith(_RIBO[species])
+    adata.var["ribo"] = names.str.contains(_RIBO[species], regex=True)
     adata.var["hb"] = names.str.contains(_HB[species], regex=True)
     top_n = _TOP_GENES if adata.n_vars >= _TOP_GENES else None
     sc.pp.calculate_qc_metrics(
@@ -822,7 +827,8 @@ def _filter_qc(
     )
     adata.obs["log1p_pct_counts_mt"] = np.log1p(adata.obs["pct_counts_mt"].to_numpy(dtype=float))
     labels = _sample_labels(adata, sample_key)
-    outlier = np.zeros(adata.n_obs, dtype=bool)
+    empty = adata.obs["total_counts"].to_numpy() == 0
+    outlier = empty.copy()
     percent = None if max_pct_mt is None else float(max_pct_mt)
     metrics = [
         ("log1p_total_counts", float(nmads), False),
@@ -832,7 +838,9 @@ def _filter_qc(
         metrics.append((f"pct_counts_in_top_{top_n}_genes", float(nmads), False))
     reported: list[dict] = []
     for batch in np.unique(labels):
-        mask = labels == batch
+        mask = (labels == batch) & ~empty
+        if not mask.any():
+            continue
         idx = np.flatnonzero(mask)
         rules = []
         batch_outlier = np.zeros(idx.shape[0], dtype=bool)
@@ -998,7 +1006,6 @@ def _drop_doublets(adata: AnnData, sample_key: str | None, chip: str) -> dict:
     labels = _sample_labels(adata, sample_key)
     predicted = np.zeros(adata.n_obs, dtype=bool)
     scores = np.full(adata.n_obs, np.nan)
-    position = {cell: index for index, cell in enumerate(adata.obs_names)}
     batches = []
     for name in np.unique(labels):
         idx = np.flatnonzero(labels == name)
@@ -1021,10 +1028,8 @@ def _drop_doublets(adata: AnnData, sample_key: str | None, chip: str) -> dict:
             if not (np.isfinite(current) and current >= 0.75 * expected):
                 threshold = _align_scrublet_threshold(score, sim, expected, threshold)
                 called = score > threshold
-        for cell, flag, value in zip(sub.obs_names, called, score, strict=True):
-            at = position[cell]
-            predicted[at] = bool(flag)
-            scores[at] = float(value)
+        predicted[idx] = called
+        scores[idx] = score
         batches.append(
             {
                 "batch": str(name),
@@ -1060,18 +1065,13 @@ def _is_missing(name: str) -> bool:
     return find_spec(name) is None
 
 
-def install_hint(
+def _missing_optional(
     *,
     batch_correction: str = "none",
     doublet_method: str = "none",
     scfair: bool = False,
     denoise: bool = False,
-) -> bool:
-    """Print an install line for each selected package that is missing.
-
-    Returns True when at least one is missing. The caller leaves the matrix
-    unchanged.
-    """
+) -> list[str]:
     correction = batch_correction.strip().casefold()
     needed: list[str] = []
     if correction in ("harmony", "scvi+harmony"):
@@ -1084,7 +1084,26 @@ def install_hint(
         needed.append("scfair")
     if denoise:
         needed.append("ambidose")
-    missing = [name for name in needed if _is_missing(name)]
+    return [name for name in needed if _is_missing(name)]
+
+
+def install_hint(
+    *,
+    batch_correction: str = "none",
+    doublet_method: str = "none",
+    scfair: bool = False,
+    denoise: bool = False,
+) -> bool:
+    """Print an install line for each selected package that is missing.
+
+    Returns True when at least one is missing.
+    """
+    missing = _missing_optional(
+        batch_correction=batch_correction,
+        doublet_method=doublet_method,
+        scfair=scfair,
+        denoise=denoise,
+    )
     for name in missing:
         print(f"{name} is not installed. Install it with: {_OPTIONAL[name]}", flush=True)
     return bool(missing)

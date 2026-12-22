@@ -251,6 +251,7 @@ def run(
     label_key: str = LABEL_KEY,
     dotplot_path: Path | str | None = None,
     show: bool = False,
+    drop_ribosomal: bool = False,
 ) -> dict[str, Any]:
     """Collect the marker score and the name result, then write the title.
 
@@ -292,6 +293,10 @@ def run(
     ``targeted_panel`` normalizes marker scores by measured positive markers
     (at least two), for assays with a deliberately restricted gene panel.
 
+    Untitled clusters whose only enrichment is shared ribosomal genes are
+    flagged as ``low_quality`` by default and left in ``adata``; pass
+    ``drop_ribosomal=True`` to remove those cells in place.
+
     ``adata`` is changed in place. The only annotation column added is
     ``label_key``. ``annotune_sub`` is added only when a cluster stays split,
     and a column from an earlier run is removed first. Status and hints stay
@@ -310,6 +315,8 @@ def run(
             merged[item.name] = item
         hypotheses = list(merged.values())
     require_unique_var_names(adata)
+    if not adata.obs_names.is_unique:
+        raise ValueError("obs_names are not unique; call adata.obs_names_make_unique() first")
     if models is not None:
         _require_model_imports(models)
     if SUBCLUSTER_KEY in adata.obs.columns:
@@ -438,6 +445,7 @@ def run(
         species=species,
         tissue=tissue,
         hypotheses=[*kept, *added_hypotheses],
+        drop=drop_ribosomal,
     )
     _apply_neighbor_titles(adata, cluster_key, records, resolved, species, dag, label_map)
     _hint_blank_labels_by_knn(adata, cluster_key, records, resolved)

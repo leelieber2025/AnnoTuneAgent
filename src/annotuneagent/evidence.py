@@ -156,6 +156,16 @@ def _looks_like_log1p(values: np.ndarray) -> bool:
     return float(whole.mean()) <= 0.5
 
 
+def _is_counts(values: np.ndarray) -> bool:
+    """True when the values cannot be log1p: all whole with a peak above log1p of CP10K."""
+    if values.size == 0:
+        return False
+    peak = float(np.max(values))
+    if peak > _LOG1P_MAX:
+        return True
+    return peak > 10 and bool((values == np.rint(values)).all())
+
+
 def validate_expression(adata: AnnData) -> None:
     """Require natural-log1p, library-size-normalized expression in ``X``.
 
@@ -168,6 +178,8 @@ def validate_expression(adata: AnnData) -> None:
     values = _expression_values(adata)
     if values.size and (not np.isfinite(values).all() or (values < 0).any()):
         raise ValueError("adata.X must contain finite, nonnegative log1p expression")
+    if flagged is not None and _is_counts(values):
+        raise ValueError("adata.uns['log1p'] is set but adata.X holds raw counts")
     if flagged is None:
         if not _looks_like_log1p(values):
             raise ValueError("adata.X must be normalized with scanpy.pp.normalize_total and log1p")

@@ -54,12 +54,14 @@ A split adds one block for each child. The id is the child id, for example
 genes are higher in that child than in the other cells. A child with no
 single name says so in that line.
 
-A cluster is removed only when it has no title of its own and at least half
-of those 20 genes are ribosomal proteins that are also detected in
-at least 70% of the other cells. The heading hint is `ribosomal genes only`.
-The enriched-gene paragraph is still printed. A missing title alone does not
-remove it. A high ribosomal count share does not remove a cluster that
-already has a title.
+A cluster is flagged as `low_quality` only when it has no title of its own,
+no detected dictionary program, and at least half of those 20 genes are
+ribosomal proteins that are also detected in at least 70% of the other cells.
+The heading hint is `ribosomal genes only`, the cluster stays in `adata`, and
+it is listed in `report["review"]` with its enriched-gene paragraph. Pass
+`run(..., drop_ribosomal=True)` to remove those cells instead. A missing title
+alone does not flag it. A high ribosomal count share does not flag a cluster
+that already has a title.
 
 The check result is already in the written title. Use the paragraph when you
 decide whether to keep or change that title in `annotation_code`.
@@ -82,6 +84,7 @@ title is not a vote count.
 | `label` | Title written onto the cells. Empty when the cluster stays unnamed |
 | `hint` | The question printed after the title. Empty when there is nothing to ask. Weak agreement keeps its title and puts the doubt here. A name outside the dictionary lists the unexplained genes here. Endothelial cell is written instead of pericyte when an endothelial gene is enriched and no pericyte program gene is; the hint is `endothelial cell rather than pericyte`. When a split child is specific for both pericyte and smooth muscle cell, neither name is written and the hint is `pericyte or smooth muscle cell` |
 | `query` | The paragraph to paste. Present for every cluster that has a Wilcoxon table, including each remaining child. A child paragraph includes the marker judgment |
+| `status` | Cluster outcome (`named`, `review`, `removed`, etc.) |
 | `reason` | Why the title was written or withheld |
 | `ontology` | Cell Ontology id for the written title. `pending` means the id is not a reviewed row |
 
