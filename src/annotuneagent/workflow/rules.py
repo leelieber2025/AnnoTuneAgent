@@ -90,8 +90,13 @@ def settle_cluster(
     label_map=None,
     unexplained: list[str] | None = None,
     check: dict[str, object] | None = None,
+    fallback: str | None = None,
 ) -> dict[str, object]:
-    """Write one name from marker score, name model, and check rule."""
+    """Write one name from marker score, name model, and check rule.
+
+    ``fallback`` is the marker label the abstain policy allows. It is written
+    for review, and only when no rule named the cluster.
+    """
     proposals: list[dict[str, str]] = []
     if name:
         proposals.append({"source": "name", "name": name})
@@ -126,6 +131,9 @@ def settle_cluster(
         check=check,
         failed=failed,
     )
+    rescued = label is None and fallback is not None and name is None and not failed
+    if rescued:
+        label = fallback
     notes_extra: list[str] = []
     parent = _t_cell_if_both_arms(
         label,
@@ -230,6 +238,13 @@ def settle_cluster(
     settled.pop("marker_name", None)
     settled.pop("ranking", None)
     settled.pop("evidence", None)
+    if rescued and settled["written_label"]:
+        note = "model abstained, written from the marker score"
+        previous = settled["hint"]
+        settled["hint"] = f"{note}; {previous}" if previous else note
+        settled["final_status"] = "review"
+        settled["final_reason"] = "abstain_fallback"
+        settled["arbitration"] = True
     return settled
 
 

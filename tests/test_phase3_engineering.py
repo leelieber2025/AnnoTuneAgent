@@ -183,6 +183,7 @@ def test_cli_abstain_threshold_wired_to_endpoint() -> None:
         name_adapter=None,
         base=None,
         server=None,
+        abstain_policy="blank",
         abstain_threshold=0.35,
     )
     chain = _models(args, parser)

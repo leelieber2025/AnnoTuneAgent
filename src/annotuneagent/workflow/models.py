@@ -9,10 +9,12 @@ import http.client
 import logging
 import os
 import sys
+import threading
 import time
+import urllib.error
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from .. import decide as _decide
@@ -31,7 +33,9 @@ from ..decide import (
 )
 from ..evidence import cluster_mask, marker_statistics, resolve_gene_aliases
 from ..hypotheses import Hypothesis
+from ..local_lora import ServerError
 from ..local_lora import complete as _ORIGINAL_COMPLETE
+from .explain import short_error
 from .rules import _lineage_resources, settle_cluster
 from .subcluster import _annotate, _in_matrix, _retest_hypotheses, kept_names
 
@@ -42,9 +46,26 @@ def _wf():
     return sys.modules["annotuneagent.workflow"]
 
 
+ABSTAIN_POLICIES = ("blank", "agree", "marker")
+
+
 @dataclass(frozen=True)
 class TaskEndpoint:
-    """One name model endpoint. ``ask`` overrides HTTP and local weights. ``system`` overrides the task prompt."""
+    """One name model endpoint. ``ask`` overrides HTTP and local weights. ``system`` overrides the task prompt.
+
+    ``abstain_policy`` is what happens to a cluster when the model abstains, or
+    when ``abstain_threshold`` turns its answer into an abstention:
+
+    - ``"blank"`` leaves the title empty. This is the default.
+    - ``"agree"`` writes the name when only the threshold stood in the way: the
+      model proposed the type the marker score labeled, and the check rule
+      agrees with it.
+    - ``"marker"`` does that, and also writes a program-specific marker label
+      the check rule agrees with when the model proposed nothing.
+
+    A name written this way has the status ``review``.
+    ``annotuneagent.abstain`` compares the policies on labeled data.
+    """
 
     url: str | None = None
     adapter: str | None = None
@@ -55,6 +76,14 @@ class TaskEndpoint:
     tokenizer: str | None = None
     server: str | None = None
     abstain_threshold: float | None = DEFAULT_ABSTAIN_THRESHOLD
+    abstain_policy: str = "blank"
+
+    def __post_init__(self) -> None:
+        if self.abstain_policy not in ABSTAIN_POLICIES:
+            raise ValueError(
+                f"abstain_policy must be one of {', '.join(ABSTAIN_POLICIES)}, "
+                f"got {self.abstain_policy!r}"
+            )
 
 
 @dataclass(frozen=True)
@@ -105,6 +134,207 @@ def _failure_text(exc: BaseException) -> str:
 
 def _is_runtime_failure(exc: BaseException) -> bool:
     return isinstance(exc, (OSError, ValueError, RuntimeError, http.client.HTTPException))
+
+
+# A busy or restarting server answers these, and the same request can then pass.
+_RETRY_CODES = {429, 502, 503, 504}
+MODEL_RETRIES = 2
+_RETRY_SECONDS = 0.5
+# With the 600 s default timeout, a hung server would hold every cluster in turn.
+MAX_FAILURES_IN_A_ROW = 3
+
+
+@dataclass
+class ModelCalls:
+    """Consecutive server failures, shared by the cluster and subcluster calls."""
+
+    in_a_row: int = 0
+    stopped: str | None = None
+    lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def succeeded(self) -> None:
+        with self.lock:
+            self.in_a_row = 0
+
+    def failed(self, text: str) -> None:
+        with self.lock:
+            self.in_a_row += 1
+            if self.stopped is None and self.in_a_row >= MAX_FAILURES_IN_A_ROW:
+                self.stopped = f"not asked after {self.in_a_row} failures in a row: {text}"
+                logger.warning(
+                    "the model server failed %d times in a row, so the remaining clusters are "
+                    "not sent to it. Last error: %s",
+                    self.in_a_row,
+                    text,
+                )
+
+
+def _is_timeout(exc: BaseException) -> bool:
+    return isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError)
+
+
+def _is_server_failure(exc: BaseException) -> bool:
+    """The server is at fault. A bad reply or a long prompt says nothing about the next one."""
+    return isinstance(exc, (ServerError, OSError, http.client.HTTPException))
+
+
+def _is_transient(exc: BaseException) -> bool:
+    if _is_timeout(exc) or not _is_server_failure(exc):
+        return False
+    code = getattr(exc, "code", None)
+    return code is None or code in _RETRY_CODES
+
+
+def _error_text(exc: BaseException, endpoint: TaskEndpoint) -> str:
+    """The error, with the address and the next step when the server is the cause."""
+    from ..local_lora import _base_url, _reach_hint, request_timeout
+
+    if endpoint.ask is not None:
+        return _failure_text(exc)
+    if _is_timeout(exc):
+        return (
+            f"no reply in {request_timeout():g} s; set ANNOTUNE_TIMEOUT to wait longer, "
+            "or check that the server uses the GPU"
+        )
+    if endpoint.url and isinstance(exc, urllib.error.URLError) and not hasattr(exc, "code"):
+        url = _base_url(endpoint.url)
+        return f"cannot reach {url}: {exc.reason}. {_reach_hint(url)}"
+    code = getattr(exc, "code", None)
+    if code in {401, 403}:
+        return f"{_failure_text(exc)} (set ANNOTUNE_API_KEY to the server's --api-key)"
+    if code == 404 and endpoint.url:
+        return (
+            f"{_failure_text(exc)} (no /completion route there; TaskEndpoint(url=...) needs "
+            "llama-server, not an OpenAI-style API)"
+        )
+    return _failure_text(exc) or type(exc).__name__
+
+
+def _ask_model(
+    endpoint: TaskEndpoint, payload: dict, fetch, calls: ModelCalls
+) -> tuple[Any, str | None]:
+    """One cluster's answer, or the reason there is none.
+
+    A dropped connection or a busy server is tried again, and a local server
+    that exited is started again once. After ``MAX_FAILURES_IN_A_ROW`` server
+    failures the remaining clusters are not sent.
+    """
+    if endpoint.ask is not None:
+        result, error = _invoke(endpoint, payload, fetch, _parse_name, SYSTEM_NAME, "name")
+        return result, None if error is None else _error_text(error, endpoint)
+    from ..local_lora import restart_if_stopped
+
+    for attempt in range(MODEL_RETRIES + 1):
+        if calls.stopped is not None:
+            return None, calls.stopped
+        result, error = _invoke(endpoint, payload, fetch, _parse_name, SYSTEM_NAME, "name")
+        if error is None:
+            calls.succeeded()
+            return result, None
+        if attempt == MODEL_RETRIES or not _is_transient(error):
+            break
+        time.sleep(_RETRY_SECONDS * 2**attempt)
+        if not endpoint.url:
+            restart_if_stopped()
+    assert error is not None
+    text = _error_text(error, endpoint)
+    if _is_server_failure(error):
+        calls.failed(short_error(text))
+    return None, text
+
+
+def model_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """How many clusters the name model was asked about, and what came back."""
+    asked = answered = abstained = below = 0
+    failed: list[str] = []
+    errors: dict[str, list[str]] = {}
+    for record in records:
+        answer = next((r for r in record.get("rounds") or [] if r.get("step") == "name"), None)
+        if answer is None:
+            continue
+        asked += 1
+        cluster = str(record["cluster"])
+        if answer.get("status") == "failed":
+            failed.append(cluster)
+            errors.setdefault(short_error(answer.get("error")), []).append(cluster)
+        elif answer.get("names"):
+            answered += 1
+        elif answer.get("dropped"):
+            below += 1
+        else:
+            abstained += 1
+    return {
+        "asked": asked,
+        "named": answered,
+        "abstained": abstained,
+        "below_threshold": below,
+        "failed": len(failed),
+        "failed_clusters": failed,
+        "errors": [{"error": text, "clusters": names} for text, names in errors.items()],
+    }
+
+
+def log_model_summary(summary: dict[str, Any]) -> None:
+    logger.info(
+        "run  models  %d asked: %d named, %d abstained, %d below the threshold, %d failed",
+        *(summary[key] for key in ("asked", "named", "abstained", "below_threshold", "failed")),
+    )
+    if summary["failed"]:
+        # A stopped run repeats the first error in every later cluster, so show that one.
+        logger.warning(
+            "the name model failed for %d of %d clusters. Their titles, if any, come from the "
+            "markers alone. First error: %s",
+            summary["failed"],
+            summary["asked"],
+            summary["errors"][0]["error"],
+        )
+
+
+def _preflight(models: ModelChain) -> None:
+    """Find a missing file or a wrong server now, not after scoring and Wilcoxon."""
+    if not _renders_with_tokenizer(models):
+        return
+    from ..local_lora import _base_url, _probe, _reach_hint, check_local_files, service_url
+
+    name = models.name
+    if name.url:
+        url = _base_url(name.url)
+        if _probe(url) is None:
+            logger.warning("no model server answers at %s yet. %s", url, _reach_hint(url))
+        return
+    if not str(name.base).endswith(".gguf"):
+        raise ValueError("local adapters require a GGUF --base")
+    if _probe(_base_url(name.server) if name.server else service_url()) is not None:
+        # It is already up. This compares its weights and does not start another.
+        _open_local(models)
+        return
+    check_local_files(name.base, adapter=name.adapter, url=name.server)
+
+
+def _abstain_fallback(
+    policy: str,
+    decision: Decision | None,
+    marker: str | None,
+    ranking: list[dict[str, Any]],
+    hypotheses: list[Hypothesis],
+    measurements: dict[str, dict] | None,
+) -> str | None:
+    """The marker label a policy may write after an abstention. See ``TaskEndpoint``."""
+    if policy == "blank" or marker is None or measurements is None:
+        return None
+    dropped = None if decision is None else decision.dropped
+    if dropped is None:
+        specific = any(
+            row.get("name") == marker and row.get("program_specific") is True for row in ranking
+        )
+        if policy != "marker" or not specific:
+            return None
+    elif dropped != marker:
+        # Two different names are a conflict, not support for either.
+        return None
+    if check_proposal(marker, hypotheses, measurements)["action"] != "agree":
+        return None
+    return marker
 
 
 def _declared_genes(hypotheses: list[Hypothesis], present: set[str]) -> list[str]:
@@ -171,6 +401,7 @@ def _model_workers() -> int:
     try:
         return max(1, int(raw))
     except ValueError:
+        logger.warning("ANNOTUNE_MODEL_WORKERS=%r is not a whole number; using 1", raw)
         return 1
 
 
@@ -192,8 +423,10 @@ def _run_models(
     model_clusters,
     min_margin: float,
     targeted_panel: bool = False,
+    calls: ModelCalls | None = None,
 ) -> list[Hypothesis]:
     """Score model replies. A retest adds types for that cluster only."""
+    calls = ModelCalls() if calls is None else calls
     chosen = None if model_clusters is None else {str(item) for item in model_clusters}
     found: list[Hypothesis] = []
     dag, label_map, known_names = _lineage_resources(species or None)
@@ -224,7 +457,7 @@ def _run_models(
         selected.append((index, cluster, payload))
 
     workers = min(_model_workers(), max(1, len(selected)))
-    invoked: dict[int, tuple[Decision | None, Exception | None]] = {}
+    invoked: dict[int, tuple[Decision | None, str | None]] = {}
     if workers > 1:
         if _renders_with_tokenizer(models):
             from ..local_lora import load_tokenizer, runtime_tokenizer
@@ -232,15 +465,7 @@ def _run_models(
             load_tokenizer(models.name.tokenizer or runtime_tokenizer())
         with ThreadPoolExecutor(max_workers=workers) as pool_exec:
             futures = {
-                index: pool_exec.submit(
-                    _invoke,
-                    models.name,
-                    payload,
-                    _wf().fetch_name,
-                    _parse_name,
-                    SYSTEM_NAME,
-                    "name",
-                )
+                index: pool_exec.submit(_ask_model, models.name, payload, _wf().fetch_name, calls)
                 for index, _cluster, payload in selected
             }
             for index, future in futures.items():
@@ -273,13 +498,11 @@ def _run_models(
         if index in invoked:
             decision, name_error = invoked[index]
         else:
-            decision, name_error = _invoke(
-                models.name, payload, _wf().fetch_name, _parse_name, SYSTEM_NAME, "name"
-            )
+            decision, name_error = _ask_model(models.name, payload, _wf().fetch_name, calls)
         name: str | None = None
         if name_error is not None:
-            record["model_error"] = str(name_error)
-            rounds.append({"step": "name", "status": "failed", "error": str(name_error)})
+            record["model_error"] = name_error
+            rounds.append({"step": "name", "status": "failed", "error": name_error})
         else:
             name = decision.names[0] if decision is not None and decision.names else None
             rounds.append(
@@ -289,6 +512,11 @@ def _run_models(
                     "names": [] if decision is None else list(decision.names),
                 }
             )
+            if decision is not None and decision.margin is not None:
+                rounds[-1]["margin"] = round(float(decision.margin), 4)
+            if decision is not None and decision.dropped is not None:
+                rounds[-1]["dropped"] = decision.dropped
+                rounds[-1]["threshold"] = models.name.abstain_threshold
         measurements = dict(base_measurements[cluster]) if cluster in base_measurements else None
         added: list[Hypothesis] = []
         if name is not None and record.get("status") != "label":
@@ -345,6 +573,7 @@ def _run_models(
         else:
             checked = check_proposal(name, [*kept, *added], measurements)
         also_clean = checked.get("also_clean")
+        against = checked.get("negative_genes")
         rounds.append(
             {
                 "step": "check",
@@ -352,8 +581,15 @@ def _run_models(
                 "names": [] if not checked.get("name") else [checked["name"]],
                 "reason": checked["reason"],
                 "also_clean": list(also_clean) if isinstance(also_clean, (list, tuple)) else [],
+                "proposal_support": checked.get("proposal_support", 0),
+                "negative_genes": list(against) if isinstance(against, (list, tuple)) else [],
             }
         )
+        fallback = None
+        if name is None and name_error is None and labeled:
+            fallback = _abstain_fallback(
+                models.name.abstain_policy, decision, top, ranking, [*kept, *added], measurements
+            )
         settled = settle_cluster(
             marker=top,
             name=name,
@@ -370,6 +606,7 @@ def _run_models(
             dag=dag,
             label_map=label_map,
             unexplained=unexplained,
+            fallback=fallback,
         )
         if settled["written_label"]:
             resolved[cluster] = {cluster: str(settled["written_label"])}
@@ -410,7 +647,10 @@ def _run_models(
         record["final_reason"] = settled["final_reason"]
         if settled["arbitration"]:
             arbitration.append(cluster)
-        written = settled.get("written_label") or "no label"
+        written = str(settled.get("written_label") or "no label")
+        if name_error is not None:
+            skipped = name_error == calls.stopped
+            written += "  (not asked)" if skipped else f"  (failed: {short_error(name_error)})"
         logger.info(
             "run  models  cluster %s  %.1fs  %s",
             cluster,

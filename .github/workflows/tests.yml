@@ -39,6 +39,36 @@ jobs:
       - name: Tests
         run: pytest -q --cov=annotuneagent --cov-report=term-missing
 
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[dev]"
+      - run: pytest -q
+
+  prompt:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        transformers: ["transformers==4.45.2", "transformers<6"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[dev,models]" "${{ matrix.transformers }}"
+      # importorskip would hide a failed install, so check the import first.
+      - run: python -c "import transformers, jinja2; print(transformers.__version__)"
+      - run: pytest -q tests/test_prompt_snapshot.py -rs
+
   scfair:
     runs-on: ubuntu-latest
     steps:

@@ -20,6 +20,38 @@ proposal. The record's `hint` and `final_reason` say why the title was
 written or withheld. Those fields stay on the report.
 `check_rule` means the check wrote or withheld the title.
 
+## When the model abstains
+
+The model abstains when it answers `escalate`, or when its margin is below
+`abstain_threshold`. By default the title then stays blank, even when the
+marker score named the cluster, except for two rules: a single specific type
+among broad ones, and immature neutrophil. `TaskEndpoint(abstain_policy=...)`
+changes that:
+
+| Policy | What it writes after an abstention |
+|---|---|
+| `"blank"` (default) | Nothing |
+| `"agree"` | The name the model proposed below the threshold, when the marker score labeled the cluster with the same name and the check rule agrees |
+| `"marker"` | The same, and a specific marker label the check rule agrees with when the model proposed nothing |
+
+These titles have the reason `abstain_fallback` and are listed in
+`report["review"]`. Which policy is better depends on the data, so measure it
+on datasets with author labels that the model was not trained on:
+
+```bash
+python -m annotuneagent.abstain --manifest datasets.tsv \
+  --base Qwen3.5-4B-annotune.Q6_K.gguf --output abstain.json
+```
+
+`datasets.tsv` has the columns `path`, `cluster_key`, `label_key`, `species`,
+and optionally `tissue`. The author labels must be dictionary names. Each
+cluster is sent to the model once. `gained right/wrong` counts the clusters a
+policy names and the current setting leaves blank. A policy is worth using
+when that ratio is at least as good as the precision of the names already
+written. `ata.compare_abstain` does the same for one AnnData.
+
+## Reasons
+
 - `cytotoxic_mixture`: both NK and T programs are enriched (either both panels
   are specific, or one is specific with presence below 75% while the other has
   at least two enriched lead markers). The cluster stays unnamed so it can be

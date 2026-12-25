@@ -4,6 +4,58 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-25
+
+### Added
+
+- `TaskEndpoint(abstain_policy=...)` and `--abstain-policy`. `blank` is the
+  default and keeps the titles of 0.2.5. `agree` writes a name that only the
+  abstain threshold stopped, when the marker score and the check rule name the
+  same type. `marker` also writes a specific marker label when the model
+  proposed nothing. These names have the status `review` and the reason
+  `abstain_fallback`.
+- `compare_abstain`, and `python -m annotuneagent.abstain` for a list of
+  datasets. The model is asked once per cluster and every policy is settled
+  from the same replies.
+- `report["provenance"]`: package versions, the dictionary and prompt digests,
+  the SHA-256 of the local GGUF, the abstain settings, and the run settings.
+- A test locks the rendered prompt and its tokens. `annotuneagent[models]`
+  now requires `transformers>=4.45.2,<6`.
+
+### Changed
+
+Written names do not change in this group. Reports and messages do.
+
+- A cluster with no title now says why in `hint`: what the name model proposed,
+  the margin when the abstain threshold dropped it, the negative genes that
+  blocked it, the two best marker scores, a possible mixture, and positive
+  markers the matrix does not have.
+- `report["model_summary"]` counts named, abstained, below-threshold, and failed
+  model calls. Failed calls are logged as a warning, and each row of
+  `report["clusters"]` has `model_error`.
+- A dropped connection or a 429, 502, 503, or 504 reply is tried twice more.
+  A local server that exits is started again once. After three server failures
+  in a row the remaining clusters are not sent.
+- The GGUF, `llama-server`, and a server already running are checked before
+  scoring. `model_clusters` rejects an unknown cluster id.
+- The tissue suggestion is a warning, logged before the models run.
+- A titled cluster under 20 cells is flagged when no model ran, too.
+- `run` warns when fewer than half of the dictionary's positive markers are in
+  the matrix, and says when `var_names` are Ensembl ids or another species.
+- `prepare` warns when no mitochondrial gene is found, when QC removes more than
+  half of a sample, and when variable genes cannot be fit per sample. A missing
+  sample value is an error.
+- The command line prints one line for an input error and exits 2. It exits 3
+  when every model call failed; the marker titles are still written. `--debug`
+  shows the traceback. `--version` is added.
+
+### Fixed
+
+- Requests to a local server no longer go through `http_proxy`.
+- A dotplot that cannot be written, for example a PDF open in another program,
+  no longer discards the report. The reason is in `report["dotplot_error"]`.
+- Packaged tables are read as UTF-8 on every system.
+
 ## [0.2.5] - 2026-12-21
 
 ### Changed

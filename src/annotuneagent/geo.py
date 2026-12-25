@@ -713,7 +713,7 @@ def _is_legacy(features: Path) -> bool:
     """Cell Ranger 2 gene tables have two columns and no feature type."""
     if not features.is_file():
         return False
-    with gzip.open(features, "rt") as handle:
+    with gzip.open(features, "rt", encoding="utf-8") as handle:
         return handle.readline().count("\t") < 2
 
 

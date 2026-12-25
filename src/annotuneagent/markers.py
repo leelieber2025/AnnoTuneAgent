@@ -54,7 +54,7 @@ def _split_genes(text: str) -> tuple[str, ...]:
 
 def load_entries() -> list[MarkerEntry]:
     entries: list[MarkerEntry] = []
-    with _TABLE.open(newline="") as handle:
+    with _TABLE.open(newline="", encoding="utf-8") as handle:
         for row in csv.DictReader(handle, delimiter="\t"):
             species = row["species"].strip()
             scope = row["scope"].strip()

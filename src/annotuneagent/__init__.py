@@ -47,6 +47,7 @@ server was started with ``--api-key``.
 from __future__ import annotations
 
 from ._version import __version__
+from .abstain import compare_abstain
 from .annotate import annotate
 from .evaluate import evaluate
 from .geo import GeoSample, GeoSeries, geo_info, read_geo
@@ -64,6 +65,7 @@ __all__ = [
     "__version__",
     "annotate",
     "attach",
+    "compare_abstain",
     "dictionary_hypotheses",
     "evaluate",
     "geo_info",

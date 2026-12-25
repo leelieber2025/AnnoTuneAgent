@@ -34,7 +34,8 @@ report = ata.run(
 print(adata.obs["annotune_label"].value_counts(dropna=False))
 ```
 
-`prepare` returns the clustered object with a `leiden` column, which `run`
+`prepare` changes the object you pass and returns it. Pass `raw_counts.copy()`
+to keep the raw counts. The result has a `leiden` column, which `run`
 reads as the cluster key. `run` adds `annotune_*` columns to `adata`.
 
 To start from 10x output, `ata.read_10x(base, samples)` reads one filtered
@@ -190,6 +191,10 @@ annotuneagent --input counts.h5ad --output report.json --output-h5ad prepared.h5
   --prepare --species human --batch-key sample --doublet-method solo \
   --solo-expected-rates rates.json --batch-correction scvi --types "T cell"
 ```
+
+The exit code is 0 when the run finished, 2 for an input error, and 3 when every
+name-model call failed. With 3, the report and the marker titles are still
+written. `--debug` prints the full traceback of an error.
 
 When the CLI writes a prepared `.h5ad`, `uns["annotune_prep"]` keeps the
 settings needed to read the matrix. QC thresholds, per-sample doublet rows,

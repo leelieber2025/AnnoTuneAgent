@@ -86,11 +86,26 @@ title is not a vote count.
 | `query` | The paragraph to paste. Present for every cluster that has a Wilcoxon table, including each remaining child. A child paragraph includes the marker judgment |
 | `status` | Cluster outcome (`named`, `review`, `removed`, etc.) |
 | `reason` | Why the title was written or withheld |
+| `model_error` | Why the name model gave no answer for this cluster. Empty when it answered or was not used |
 | `ontology` | Cell Ontology id for the written title. `pending` means the id is not a reviewed row |
 
 `adata.obs["annotune_label"]` is the title. Hints and status stay on the
 report. The Leiden column is kept. `annotune_sub` is present only when a
 cluster stays split.
+
+A cluster with no title has a hint that says why. The parts are joined with
+semicolons, and only the ones that apply are written:
+
+| Part of the hint | Meaning |
+|---|---|
+| `model abstained, written from the marker score` | Written by `abstain_policy="agree"` or `"marker"`. The title is a marker call, for review |
+| `model abstained` | The name model answered `escalate` |
+| `model proposed X, margin 0.30 below 0.5` | The model named X, and `abstain_threshold` turned it into an abstention |
+| `model proposed X, blocked by CD3D` | A negative marker of X is enriched |
+| `model call failed: ...` | No usable reply. The text is the first line of the error |
+| `marker score: X 3.00, then Y 0.60` | The two best marker scores. `(close)` means the gap is under `min_margin` |
+| `possible mixture: ...` | Two lineages each have enriched genes in part of the cluster |
+| `3 of 4 X markers are not in the matrix: ...` | X cannot score well here, whatever the cells are |
 
 ## What to read first
 
@@ -100,7 +115,7 @@ order, not an accuracy score.
 | Priority | Which clusters |
 |---|---|
 | 0 | No title |
-| 1 | A conflict, close marker scores, weak agreement, a name outside the dictionary, or endothelial cell rather than pericyte |
+| 1 | A title written after the model abstained, a conflict, close marker scores, weak agreement, a name outside the dictionary, or endothelial cell rather than pericyte |
 | 2 | A model call failed |
 | 3 | Fewer than 20 cells |
 | 4 | Any other hint |
@@ -126,10 +141,13 @@ has no single title of its own. A titled cluster with a hint is in `review`.
 | `marker_status` | Per written type. `no_marker_passed_expression_check` is the check behind `no marker passed` |
 | `marker_thresholds` | The cutoffs used for that check |
 | `dotplot` | Path of the PDF when `dotplot_path` was set |
+| `dotplot_error` | Why that PDF was not written. The rest of the report is still complete |
+| `model_summary` | How many clusters the name model was asked about: `named`, `abstained`, `below_threshold`, `failed`, and the errors. `None` when no model was passed |
 | `doublets` | Doublet summary stored by `prepare` |
 | `tissue` | Tissue page or pages passed to `run` |
 | `suggested_tissues` | Tissue pages detected from organ-specific markers when `tissue` was omitted |
 | `tissues` | Tissue pages available for the species |
+| `provenance` | Package versions, dictionary and prompt digests, the SHA-256 of the local GGUF, the server build, the abstain settings, and the run settings. Compare `provenance["model"]["weights"]["sha256"]` with the checksum in {doc}`load_model` |
 | `annotation_code` | Python that redraws the UMAP and the dotplot from the written titles |
 
 `annotation_code` copies the titles into `cluster2celltype`. Clusters with no

@@ -22,6 +22,7 @@ The public API is the names below and `annotuneagent.__version__`.
    run
    annotate
    evaluate
+   compare_abstain
    Hypothesis
    dictionary_hypotheses
    hypotheses_from_names

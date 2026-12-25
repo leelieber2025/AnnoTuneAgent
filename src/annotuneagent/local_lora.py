@@ -141,6 +141,17 @@ def _windows_alive(pid: int) -> bool:
         kernel.CloseHandle(handle)
 
 
+class ServerError(RuntimeError):
+    """The model server refused a request, dropped it, or is not running.
+
+    ``code`` is the HTTP status when there was one.
+    """
+
+    def __init__(self, message: str, code: int | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 class SequenceTooLong(RuntimeError):
     def __init__(self, tokens: int, maxlen: int):
         super().__init__(f"sequence is {tokens} tokens, MAXLEN={maxlen}; do not truncate")
@@ -163,6 +174,22 @@ def _auth_headers() -> dict[str, str]:
     """``ANNOTUNE_API_KEY`` is sent as a bearer token, for llama-server ``--api-key``."""
     key = os.environ.get("ANNOTUNE_API_KEY", "").strip()
     return {"Authorization": f"Bearer {key}"} if key else {}
+
+
+_LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+
+
+def _urlopen(request: urllib.request.Request, timeout: float):
+    """Open ``request``. A loopback address never goes through a proxy.
+
+    ``urllib`` sends ``http://127.0.0.1`` to ``http_proxy`` unless ``no_proxy``
+    names it, so a desktop proxy made a running local server look dead.
+    """
+    host = (urllib.parse.urlsplit(request.full_url).hostname or "").lower()
+    if host in _LOOPBACK and urllib.request.getproxies():
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        return opener.open(request, timeout=timeout)
+    return urllib.request.urlopen(request, timeout=timeout)
 
 
 def _adapter_ids(url: str) -> dict[str, int]:
@@ -235,7 +262,9 @@ def request_timeout(timeout: float | None = None) -> float:
         try:
             return float(raw)
         except ValueError:
-            pass
+            logger.warning(
+                "ANNOTUNE_TIMEOUT=%r is not a number of seconds; using %s", raw, _DEFAULT_TIMEOUT
+            )
     return float(_DEFAULT_TIMEOUT)
 
 
@@ -259,6 +288,42 @@ def attach(url: str | None = None, *, tokenizer: str | None = None) -> str:
 
 # Default llama-server context window.
 CONTEXT = 10240
+
+
+def check_local_files(gguf: str, *, adapter: str | None = None, url: str | None = None) -> None:
+    """Check the GGUF and ``llama-server`` before any scoring starts.
+
+    ``open_adapters`` makes the same checks when it starts the server, which is
+    after scoring, subclustering, and Wilcoxon. A server that already answers at
+    ``url`` needs neither file here; ``open_adapters`` compares what it loaded.
+    """
+    target = _base_url(url) if url else service_url()
+    if _probe(target) is not None:
+        return
+    host, _port = _split_host(target)
+    if host not in {"127.0.0.1", "localhost"}:
+        raise RuntimeError(f"no model server answers at {target}. {_reach_hint(target)}")
+    for path in (gguf, adapter):
+        if path:
+            _check_gguf(_gguf_path(str(Path(path).resolve())))
+    _binary()
+
+
+def _check_gguf(path: str) -> None:
+    with open(path, "rb") as handle:
+        magic = handle.read(4)
+    if magic != b"GGUF":
+        raise RuntimeError(
+            f"{path} is not a GGUF file. The download may be incomplete, or a web page "
+            "saved under that name; download it again"
+        )
+
+
+def _reach_hint(url: str) -> str:
+    host, port = _split_host(url)
+    if host.lower() in _LOOPBACK:
+        return f"Start llama-server on port {port}, or pass the address it listens on."
+    return f"Check that llama-server runs there with --host 0.0.0.0 and that port {port} is open."
 
 
 def open_adapters(
@@ -386,6 +451,13 @@ def open_adapters(
         release()
         raise
     _write_state()
+    logger.info(
+        "llama-server started at %s, pid %s, log %s. It keeps the weights loaded after this "
+        "run so the next one can reuse it. To free the memory, stop that pid.",
+        target,
+        getattr(proc, "pid", "?"),
+        _LOG,
+    )
 
 
 def complete(
@@ -401,7 +473,7 @@ def complete(
     if task not in _TASKS:
         raise ValueError(f"unknown task {task}")
     if not _server_live() or _SERVER is None:
-        raise RuntimeError("shared base is not loaded")
+        raise ServerError(_stopped_text())
     from .decide import user_text
 
     user = user_text(task, payload)
@@ -480,6 +552,55 @@ def complete_url(
     return text
 
 
+def _stopped_text() -> str:
+    """Why no server answers, with the end of its log when this process started it."""
+    runtime = _SERVER
+    if runtime is None:
+        return "no model server is loaded"
+    if not runtime.get("owned"):
+        return f"the model server at {runtime.get('url')} no longer answers"
+    code = runtime["proc"].poll()
+    lines = [line for line in _tail(Path(runtime["log_path"])).splitlines() if line.strip()]
+    text = f"llama-server exited with code {code}; log {runtime['log_path']}"
+    return f"{text}\n" + "\n".join(lines[-5:]) if lines else text
+
+
+_RESTART_LOCK = threading.Lock()
+
+
+def restart_if_stopped() -> bool:
+    """Start the server again when one this process started has exited.
+
+    Once per server. A server that dies twice, for example out of memory, is
+    left down. Returns True when a server is up again.
+    """
+    with _RESTART_LOCK:
+        runtime = _SERVER
+        if runtime is None or not runtime.get("owned") or runtime.get("mode") != "llama":
+            return False
+        if _server_live():
+            return bool(runtime.get("restarted"))
+        if runtime.get("restarted"):
+            return False
+        logger.warning("%s", _stopped_text())
+        logger.warning("starting llama-server again")
+        runtime["restarted"] = True
+        try:
+            open_adapters(
+                dict(runtime["adapters"]),
+                gguf=str(runtime["gguf"]),
+                tokenizer=runtime["tokenizer"],
+                ctx=int(runtime["ctx"]),
+                url=str(runtime["url"]),
+            )
+        except RuntimeError as exc:
+            logger.warning("llama-server did not start again: %s", exc)
+            return False
+        if _SERVER is not None:
+            _SERVER["restarted"] = True
+        return True
+
+
 def local_server() -> str | None:
     """Base URL of a loaded server. None when nothing is running."""
     if _server_live() and _SERVER is not None:
@@ -556,7 +677,7 @@ def _read_state() -> dict | None:
     if _STATE.parent.exists():
         _private_dir(_STATE.parent)
     try:
-        record = json.loads(_STATE.read_text())
+        record = json.loads(_STATE.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
     return record if isinstance(record, dict) else None
@@ -565,7 +686,7 @@ def _read_state() -> dict | None:
 def _health_ok(url: str) -> bool:
     try:
         request = urllib.request.Request(f"{url}/health", headers=_auth_headers())
-        with urllib.request.urlopen(request, timeout=2) as resp:
+        with _urlopen(request, timeout=2) as resp:
             payload = json.loads(resp.read().decode())
     except (OSError, urllib.error.URLError, json.JSONDecodeError, TimeoutError):
         return False
@@ -575,7 +696,7 @@ def _health_ok(url: str) -> bool:
 def _models_ok(url: str) -> bool:
     try:
         request = urllib.request.Request(f"{url}/v1/models", headers=_auth_headers())
-        with urllib.request.urlopen(request, timeout=2) as resp:
+        with _urlopen(request, timeout=2) as resp:
             return 200 <= getattr(resp, "status", 200) < 300
     except (OSError, urllib.error.URLError, TimeoutError):
         return False
@@ -818,7 +939,7 @@ def _described_server(url: str) -> dict | None:
 def _get_json(url: str, path: str):
     try:
         request = urllib.request.Request(f"{url}{path}", headers=_auth_headers())
-        with urllib.request.urlopen(request, timeout=2) as resp:
+        with _urlopen(request, timeout=2) as resp:
             body = json.loads(resp.read().decode())
     except (OSError, urllib.error.URLError, json.JSONDecodeError, TimeoutError):
         return None
@@ -934,22 +1055,30 @@ def _write_state() -> None:
                 "ctx": runtime["ctx"],
                 "tokenizer": runtime["tokenizer"],
             }
-        )
+        ),
+        encoding="utf-8",
     )
 
 
 def _gguf_path(gguf: str) -> str:
     path = Path(gguf)
     if not path.is_file():
-        raise RuntimeError(f"Q6_K base is missing: {path}")
+        raise RuntimeError(f"model file is missing: {path}")
     return str(path)
 
 
 def _binary() -> str:
     env = os.environ.get("LLAMA_SERVER")
     found = env or shutil.which("llama-server")
+    if env and not Path(env).is_file():
+        raise RuntimeError(
+            f"LLAMA_SERVER is {env!r}, which is not a file; set it to the llama-server program itself"
+        )
     if not found or not Path(found).is_file():
-        raise RuntimeError("llama-server is not on PATH; set LLAMA_SERVER")
+        raise RuntimeError(
+            "llama-server is not on PATH; install llama.cpp, or set LLAMA_SERVER to the program. "
+            "Steps: https://annotuneagent.readthedocs.io/en/latest/tutorials/load_model.html"
+        )
     return str(Path(found).resolve())
 
 
@@ -1067,11 +1196,11 @@ def _post_url(url: str, path: str, payload: dict, timeout: float | None = None) 
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=request_timeout(timeout)) as resp:
+        with _urlopen(request, timeout=request_timeout(timeout)) as resp:
             body = json.loads(resp.read().decode())
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode(errors="replace")
-        raise RuntimeError(f"llama-server {exc.code}: {detail}") from exc
+        raise ServerError(f"llama-server {exc.code}: {detail}", exc.code) from exc
     if not isinstance(body, dict):
         raise RuntimeError("llama-server reply is not an object")
     return body

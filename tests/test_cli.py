@@ -483,7 +483,7 @@ def test_cli_local_models_load_only_name_and_ml(tmp_path: Path, monkeypatch):
                 "name.gguf",
             ]
         )
-        == 0
+        == 3
     )
     assert len(seen) == 1
     assert seen[0][0] == {"name": "name.gguf"}

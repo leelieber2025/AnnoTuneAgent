@@ -172,6 +172,8 @@ def validate_expression(adata: AnnData) -> None:
     A matrix that passes and has no ``uns['log1p']`` flag gets
     ``uns['log1p'] = {'base': None}``.
     """
+    if adata.X is None:
+        raise ValueError("adata.X is empty; put log1p-normalized expression in it")
     flagged = adata.uns.get("log1p")
     if isinstance(flagged, dict) and flagged.get("base") is not None:
         raise ValueError("adata.X must use natural log1p expression")
@@ -216,7 +218,8 @@ class GeneEvidence:
 def _cluster_labels(adata: AnnData, cluster_key: str) -> np.ndarray:
     """Cluster label of every cell as text. A cell with no cluster is an error."""
     if cluster_key not in adata.obs.columns:
-        raise KeyError(f"obs has no column {cluster_key!r}")
+        columns = ", ".join(map(str, adata.obs.columns[:20])) or "none"
+        raise KeyError(f"obs has no column {cluster_key!r}; it has {columns}")
     column = adata.obs[cluster_key]
     missing = int(column.isna().sum())
     if missing:

@@ -137,6 +137,8 @@ def prepare(
     when no h5 is present), a dict keyed by the sample name in ``batch_key``,
     or one AnnData that has that same column. One sample may be a single h5,
     mtx directory, or AnnData.
+    ``adata`` itself is changed and returned, except with ``denoise=True``.
+    Pass ``adata.copy()`` to keep the raw counts in your own variable.
     Each step logs when it starts and how many
     seconds it took. ``show=True`` then prints the QC rules and draws the QC
     figures, the variance elbow, and the UMAP.
@@ -218,7 +220,7 @@ def prepare(
             grouped = f"{n_samples} samples, " if n_samples > 1 else ""
             note["detail"] = f"{grouped}{adata.n_obs} cells"
     elif not _integer_counts(adata.X):
-        raise ValueError("prepare expects raw integer counts in adata.X")
+        raise ValueError(_not_counts_message(adata))
     if (correction in ("scvi", "scvi+harmony") or doublet_method == "solo") and not _integer_counts(
         adata.X
     ):
@@ -768,6 +770,24 @@ def _normalize(adata: AnnData, transform: str) -> None:
     adata.uns["annotune_norm_target"] = target_sum
 
 
+def _not_counts_message(adata: AnnData) -> str:
+    message = "prepare expects raw integer counts in adata.X"
+    if "annotune_prep" in adata.uns and "counts" in adata.layers:
+        return (
+            f"{message}. This object was already prepared: prepare changes its input in place. "
+            "Go on to run(), reload the raw counts, or restore them with "
+            "adata.X = adata.layers['counts'].copy()"
+        )
+    if "counts" in adata.layers and _integer_counts(adata.layers["counts"]):
+        return (
+            f"{message}. adata.layers['counts'] holds them: adata.X = adata.layers['counts'].copy()"
+        )
+    raw = getattr(adata, "raw", None)
+    if raw is not None and _integer_counts(raw.X):
+        return f"{message}. adata.raw holds them: adata = adata.raw.to_adata()"
+    return message
+
+
 def _integer_counts(matrix) -> bool:
     values = matrix.data if sparse.issparse(matrix) else np.asarray(matrix).ravel()
     if values.size == 0:
@@ -794,10 +814,17 @@ def _resolve_sample_key(adata: AnnData, batch_key: str | None) -> str | None:
     if batch_key is not None:
         if batch_key not in adata.obs.columns:
             raise KeyError(f"batch_key={batch_key!r} not in adata.obs")
-        return batch_key
-    if "sample" in adata.obs.columns:
-        return "sample"
-    return None
+        key = batch_key
+    elif "sample" in adata.obs.columns:
+        key = "sample"
+    else:
+        return None
+    missing = int(adata.obs[key].isna().sum())
+    if missing:
+        raise ValueError(
+            f"obs[{key!r}] has {missing} cells with no sample; assign or remove them first"
+        )
+    return key
 
 
 def _sample_labels(adata: AnnData, sample_key: str | None) -> np.ndarray:
@@ -817,6 +844,14 @@ def _filter_qc(
     adata.var["mt"] = names.str.startswith(_MT[species])
     adata.var["ribo"] = names.str.contains(_RIBO[species], regex=True)
     adata.var["hb"] = names.str.contains(_HB[species], regex=True)
+    if not adata.var["mt"].any():
+        logger.warning(
+            "no gene name starts with %s, so no cell is removed for its mitochondrial share. "
+            "Check that species=%r is right and that var_names are gene symbols (first names: %s)",
+            " or ".join(_MT[species]),
+            species,
+            ", ".join(names[:3]),
+        )
     top_n = _TOP_GENES if adata.n_vars >= _TOP_GENES else None
     sc.pp.calculate_qc_metrics(
         adata,
@@ -879,6 +914,15 @@ def _filter_qc(
             }
         )
     n_removed = int(outlier.sum())
+    for row in reported:
+        if row["n_removed"] * 2 > row["n_cells"]:
+            logger.warning(
+                "QC removed %d of %d cells in %s. Check that sample, or raise nmads (now %g)",
+                row["n_removed"],
+                row["n_cells"],
+                row["batch"],
+                nmads,
+            )
     if n_removed:
         adata._inplace_subset_obs(~outlier)
     return {
@@ -1521,10 +1565,19 @@ def _select_genes(
                     flavor="seurat_v3",
                     batch_key=batch_key,
                 )
-            except ValueError:
+            except ValueError as exc:
                 if batch_key is None:
                     raise
                 # A tiny batch makes the seurat_v3 loess fit singular.
+                sizes = adata.obs[batch_key].astype(str).value_counts()
+                logger.warning(
+                    "highly variable genes could not be fit inside each %s (%s); they are fit on "
+                    "all cells together. The smallest is %s with %d cells",
+                    batch_key,
+                    exc,
+                    sizes.index[-1],
+                    int(sizes.iloc[-1]),
+                )
                 sc.pp.highly_variable_genes(
                     adata,
                     n_top_genes=count,

@@ -394,6 +394,7 @@ def _cluster_row(record, cluster, present, label, species, label_map) -> dict[st
         "status": record.get("final_status"),
         "reason": record.get("final_reason"),
         "ontology": _ontology_note(label_map, label, species),
+        "model_error": record.get("model_error"),
     }
 
 
@@ -426,7 +427,13 @@ def _review_priority(row: dict[str, object]) -> int | None:
         return None
     if (
         reason
-        in {"weak_agreement", "out_of_dictionary", "model_agreement", "endothelial_not_pericyte"}
+        in {
+            "abstain_fallback",
+            "weak_agreement",
+            "out_of_dictionary",
+            "model_agreement",
+            "endothelial_not_pericyte",
+        }
         or "endothelial cell rather than pericyte" in hint
     ):
         return 1

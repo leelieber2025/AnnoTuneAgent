@@ -14,6 +14,7 @@ from pathlib import Path
 
 import scanpy as sc
 
+from ._version import __version__
 from .decide import DEFAULT_ABSTAIN_THRESHOLD
 from .evaluate import evaluate
 from .hypotheses import Hypothesis
@@ -28,6 +29,7 @@ from .markers import (
 )
 from .prepare import install_hint, prepare, write_h5ad
 from .workflow import ModelChain, TaskEndpoint, dictionary_hypotheses, run
+from .workflow.models import ABSTAIN_POLICIES
 
 
 def _parse_abstain_threshold(raw: str) -> float | None:
@@ -47,6 +49,7 @@ def _endpoint(
     tokenizer: str | None,
     server: str | None,
     abstain_threshold: float | None = DEFAULT_ABSTAIN_THRESHOLD,
+    abstain_policy: str = "blank",
 ) -> TaskEndpoint:
     return TaskEndpoint(
         url=url,
@@ -56,6 +59,7 @@ def _endpoint(
         tokenizer=tokenizer,
         server=server,
         abstain_threshold=abstain_threshold,
+        abstain_policy=abstain_policy,
     )
 
 
@@ -76,6 +80,7 @@ def _models(args, parser) -> ModelChain | None:
                 packaged_tokenizer(),
                 args.server,
                 args.abstain_threshold,
+                args.abstain_policy,
             ),
         )
     if args.name_adapter:
@@ -92,6 +97,7 @@ def _models(args, parser) -> ModelChain | None:
             packaged_tokenizer(),
             args.server,
             args.abstain_threshold,
+            args.abstain_policy,
         ),
     )
 
@@ -154,9 +160,33 @@ def _hypotheses_from_file(path: Path) -> list[Hypothesis]:
     return hypotheses
 
 
+# Bad input, a missing file, or a missing package. The message says what to change.
+_USER_ERRORS = (ValueError, KeyError, OSError, ImportError, RuntimeError)
+EXIT_USAGE = 2
+EXIT_MODEL_FAILED = 3
+
+
 def main(argv: list[str] | None = None) -> int:
+    """Run the command line. Exit 2 for an input error, 3 when every model call failed."""
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    parser = _parser()
+    args = parser.parse_args(argv)
+    try:
+        return _run(args, parser)
+    except _USER_ERRORS as exc:
+        if args.debug:
+            raise
+        # str(KeyError) is the repr of its message.
+        text = str(exc.args[0]) if isinstance(exc, KeyError) and exc.args else str(exc)
+        print(f"annotuneagent: error: {text or type(exc).__name__}", file=sys.stderr)
+        print("Pass --debug for the full traceback.", file=sys.stderr)
+        return EXIT_USAGE
+
+
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="annotuneagent")
+    parser.add_argument("--version", action="version", version=f"annotuneagent {__version__}")
+    parser.add_argument("--debug", action="store_true", help="show the full traceback of an error")
     parser.add_argument("--input", type=Path, help="count or clustered .h5ad")
     parser.add_argument(
         "--cluster-key", help="obs column of clusters; default leiden after --prepare"
@@ -280,12 +310,24 @@ def main(argv: list[str] | None = None) -> int:
         default=DEFAULT_ABSTAIN_THRESHOLD,
         help="override retest to escalate when action logit margin is below this threshold, or 'none' to disable (default: 0.5)",
     )
+    parser.add_argument(
+        "--abstain-policy",
+        choices=ABSTAIN_POLICIES,
+        default="blank",
+        help=(
+            "when the model abstains: blank leaves no title, agree writes a low-margin name that "
+            "the markers and the check rule support, marker also writes a specific marker label"
+        ),
+    )
     parser.add_argument("--name-adapter", help="name LoRA GGUF loaded on the base")
     parser.add_argument(
         "--base",
         help="merged name GGUF, or the base used with --name-adapter",
     )
-    args = parser.parse_args(argv)
+    return parser
+
+
+def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.list_tissues:
         pages = (
             suggest_tissues(args.author_tissue, args.species)
@@ -372,6 +414,15 @@ def main(argv: list[str] | None = None) -> int:
         if not os.access(path.parent, os.W_OK):
             parser.error(f"cannot write to {path.parent}")
 
+    for flag, path in (
+        ("--input", args.input),
+        ("--hypotheses", args.hypotheses),
+        ("--catalog", args.catalog),
+        ("--solo-expected-rates", args.solo_expected_rates),
+        ("--raw", args.raw),
+    ):
+        if path is not None and not path.exists():
+            parser.error(f"{flag} {path} does not exist")
     if args.types is not None:
         if args.species is None:
             parser.error("--species is required with --types")
@@ -457,4 +508,7 @@ def main(argv: list[str] | None = None) -> int:
     args.output.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     if args.output_h5ad is not None:
         write_h5ad(adata, args.output_h5ad)
+    summary = payload.get("model_summary")
+    if summary and summary["asked"] and summary["failed"] == summary["asked"]:
+        return EXIT_MODEL_FAILED
     return 0

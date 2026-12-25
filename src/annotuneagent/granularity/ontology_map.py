@@ -66,7 +66,7 @@ class OntologyMap:
 
 def load_map(path: Path) -> OntologyMap:
     entries: list[MapEntry] = []
-    for lineno, line in enumerate(Path(path).read_text().splitlines(), start=1):
+    for lineno, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), start=1):
         if not line.strip():
             continue
         row = json.loads(line)

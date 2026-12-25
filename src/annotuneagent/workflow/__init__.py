@@ -18,7 +18,7 @@ from ..arbitrate import DEFAULT_MIN_MARGIN
 from ..decide import fetch_name as fetch_name
 from ..decide import propose_hypotheses
 from ..decide import wilcoxon_order as wilcoxon_order
-from ..evidence import cluster_mask, require_unique_var_names, resolve_gene_aliases
+from ..evidence import cluster_ids, cluster_mask, require_unique_var_names, resolve_gene_aliases
 from ..hypotheses import Hypothesis
 from ..marker_plot import (
     MAX_MARKERS_PER_TYPE,
@@ -33,7 +33,9 @@ from ..markers import parents_for as parents_for
 from ..prepare import _timed, doublet_summary, prep_report
 from ..votes import gene_vote as gene_vote
 from ..votes import panel_vote as panel_vote
+from .explain import explain_records, no_marker_message, warn_low_coverage
 from .models import (
+    ModelCalls,
     ModelChain,
     TaskEndpoint,
     _failure_text,
@@ -41,10 +43,13 @@ from .models import (
     _is_runtime_failure,
     _open_local,
     _parse_name,
+    _preflight,
     _renders_with_tokenizer,
     _require_model_imports,
     _run_models,
     _task_maxlen,
+    log_model_summary,
+    model_summary,
 )
 from .neighbors import (
     _add_links,
@@ -67,6 +72,7 @@ from .neighbors import (
     _umap_adjacency,
     _withdraw_title,
 )
+from .provenance import run_provenance
 from .reporting import (
     _attach_queries,
     _cluster_order,
@@ -319,17 +325,35 @@ def run(
         raise ValueError("obs_names are not unique; call adata.obs_names_make_unique() first")
     if models is not None:
         _require_model_imports(models)
+        _preflight(models)
+        if model_clusters is not None:
+            known_ids = set(cluster_ids(adata, cluster_key))
+            unknown = sorted({str(item) for item in model_clusters} - known_ids)
+            if unknown:
+                raise ValueError(
+                    f"model_clusters {unknown} are not in obs[{cluster_key!r}]; "
+                    f"it has {', '.join(sorted(known_ids, key=_cluster_order))}"
+                )
     if SUBCLUSTER_KEY in adata.obs.columns:
         del adata.obs[SUBCLUSTER_KEY]
     kept, dropped = _in_matrix(hypotheses, set(map(str, adata.var_names)))
     if len(kept) < 1:
-        raise ValueError("no hypothesis has its positive markers in var_names")
+        raise ValueError(no_marker_message(adata, species))
+    warn_low_coverage(adata, hypotheses, targeted_panel=targeted_panel)
     pool = list(catalog) if catalog is not None else list(kept)
     started = time.perf_counter()
     with _timed("run  score markers") as note:
         records = _annotate(adata, cluster_key, kept, min_margin, targeted_panel=targeted_panel)
         labeled = sum(record["status"] == "label" for record in records)
         note["detail"] = f"{labeled} of {len(records)} clusters labeled"
+    suggested = sniff_tissues(adata, species) if tissue is None else []
+    if suggested:
+        logger.warning(
+            "tissue was omitted, so only the core dictionary is scored. Organ markers suggest "
+            "tissue=%r (--tissue %s)",
+            suggested,
+            ",".join(suggested),
+        )
     used = {item.name for item in kept}
     extras: list[Hypothesis] = []
     seen = set(used)
@@ -376,6 +400,7 @@ def run(
         _apply_votes(adata, cluster_key, records, by_parent, kept, resolved, species, tissue)
     arbitration: list[str] = []
     added_hypotheses: list[Hypothesis] = []
+    calls = ModelCalls()
     if models is not None:
         with _timed("run  load models"):
             _open_local(models)
@@ -396,6 +421,7 @@ def run(
             model_clusters=model_clusters,
             min_margin=min_margin,
             targeted_panel=targeted_panel,
+            calls=calls,
         )
     dag = label_map = None
     if species:
@@ -503,6 +529,7 @@ def run(
                         model_clusters=None,
                         min_margin=min_margin,
                         targeted_panel=targeted_panel,
+                        calls=calls,
                     )
                 )
                 for parent_id, parent_record in active_parents.items():
@@ -579,11 +606,38 @@ def run(
     adata.obs[label_key] = labels.astype("category")
     all_labeled = bool(written) and bool(labels.notna().all())
     type_order = list(dict.fromkeys(adata.obs[label_key].dropna().astype(str)))
-    plot = (
-        plot_marker_panels(adata, label_key, marker_dict, type_order, dotplot_path)
-        if dotplot_path is not None
-        else None
-    )
+    present = set(map(str, adata.var_names))
+    split_parents = {
+        parent
+        for parent, mapping in resolved.items()
+        if set(mapping) != {parent} and SUBCLUSTER_KEY in adata.obs.columns
+    }
+    for rows, key in ((records, cluster_key), (child_records, SUBCLUSTER_KEY)):
+        if not rows or key not in adata.obs.columns:
+            continue
+        explain_records(
+            rows,
+            adata.obs[key].astype(str).value_counts().to_dict(),
+            [*kept, *added_hypotheses],
+            present,
+            species=species,
+            min_margin=min_margin,
+            split=split_parents,
+            n_dropped=len(dropped),
+        )
+    plot = dotplot_error = None
+    if dotplot_path is not None:
+        # The labels and the report are finished. A figure must not discard them.
+        try:
+            plot = plot_marker_panels(adata, label_key, marker_dict, type_order, dotplot_path)
+        except Exception as exc:
+            dotplot_error = f"{type(exc).__name__}: {exc}"
+            logger.warning(
+                "the dotplot was not written to %s: %s. If the file is open in another program, "
+                "close it. The labels and the report are not affected",
+                dotplot_path,
+                dotplot_error,
+            )
     code = annotation_code(
         adata,
         [*records, *(child for item in children for child in item["records"])],  # type: ignore[attr-defined]
@@ -611,13 +665,15 @@ def run(
         "written": written,
         "label_key": label_key if written else None,
         "dotplot": plot,
+        "dotplot_error": dotplot_error,
         "marker_dict": marker_dict,
         "marker_validation": marker_validation,
         "marker_status": marker_status,
         "cluster_key": cluster_key,
         "doublets": doublet_summary(prep_report(adata) or adata.uns.get("annotune_prep")),
         "tissue": tissue,
-        "suggested_tissues": sniff_tissues(adata, species) if tissue is None else [],
+        "suggested_tissues": suggested,
+        "model_summary": None if models is None else model_summary([*records, *child_records]),
         "tissues": tissue_pages(species) if species else [],
         "marker_thresholds": {
             "min_pct_in": MIN_PCT_IN,
@@ -627,17 +683,34 @@ def run(
         },
         "annotation_code": code,
     }
+    with _timed("run  provenance"):
+        report["provenance"] = run_provenance(
+            species=species,
+            tissue=tissue,
+            hypotheses=[*kept, *added_hypotheses],
+            settings={
+                "min_margin": float(min_margin),
+                "targeted_panel": bool(targeted_panel),
+                "subcluster": bool(subcluster),
+                "min_subcluster_cells": int(min_subcluster_cells),
+                "drop_ribosomal": bool(drop_ribosomal),
+                "model_clusters": None
+                if model_clusters is None
+                else sorted(map(str, model_clusters)),
+                "donor": donor,
+                "stage": stage,
+                "source": source,
+            },
+            models=models,
+        )
     _print_queries(
         sorted(
             [*records, *child_records],
             key=lambda row: _cluster_order(str(row["cluster"])),
         )
     )
-    if report["suggested_tissues"]:
-        logger.info(
-            "run  hint  tissue was omitted; detected organ markers suggest --tissue %s",
-            ",".join(report["suggested_tissues"]),
-        )
+    if report["model_summary"] is not None:
+        log_model_summary(report["model_summary"])
     logger.info(
         "run  done  %.1fs  %d of %d clusters named",
         time.perf_counter() - started,

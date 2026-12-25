@@ -183,12 +183,12 @@ retests and subclustering. The default remains full-panel scoring.
 
 ## Status
 
-**0.2.5 (Beta).** Import as `import annotuneagent as ata`.
+**0.2.6 (Beta).** Import as `import annotuneagent as ata`.
 
 ## Citation
 
 For the software record, cite the [Zenodo DOI](https://doi.org/10.5281/zenodo.24092828).
-Pin the package version used in the analysis, for example `annotuneagent==0.2.5`.
+Pin the package version used in the analysis, for example `annotuneagent==0.2.6`.
 
 ## License
 

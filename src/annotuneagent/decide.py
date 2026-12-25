@@ -18,7 +18,7 @@ import random
 import urllib.request
 import weakref
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -87,8 +87,16 @@ _HIT_ORDER_SEED = "annotune-v10-hits"
 
 @dataclass(frozen=True)
 class Decision:
+    """``margin`` is ``log P(retest) - log P(escalate)`` when the server gave it.
+
+    ``dropped`` is the name the model proposed before the abstain threshold
+    turned the reply into ``escalate``. Neither takes part in equality.
+    """
+
     action: str
     names: tuple[str, ...] = ()
+    margin: float | None = field(default=None, compare=False)
+    dropped: str | None = field(default=None, compare=False)
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -477,8 +485,8 @@ def ranked_payload(
 
     seen = {str(item["g"]) for item in top_genes}
     for hit in hits:
-        for field in ("pos_hit", "low_pos", "absent_pos", "neg_high", "neg_low"):
-            genes_list = hit[field]
+        for key in ("pos_hit", "low_pos", "absent_pos", "neg_high", "neg_low"):
+            genes_list = hit[key]
             assert isinstance(genes_list, list)
             for gene in genes_list:
                 if gene in seen or gene not in by_gene:
@@ -629,7 +637,7 @@ def post_chat(
     if with_probs:
         body["logprobs"] = True
         body["top_logprobs"] = 5
-    from .local_lora import _auth_headers
+    from .local_lora import _auth_headers, _urlopen
 
     request = urllib.request.Request(
         endpoint,
@@ -637,7 +645,7 @@ def post_chat(
         headers={"Content-Type": "application/json", **_auth_headers()},
         method="POST",
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with _urlopen(request, timeout=timeout) as response:
         data = json.loads(response.read().decode())
     try:
         choice = data["choices"][0]
@@ -715,10 +723,11 @@ def apply_abstain_threshold(
         threshold is not None
         and margin is not None
         and decision.action == "retest"
+        and decision.names
         and margin < threshold
     ):
-        return Decision("escalate")
-    return decision
+        return Decision("escalate", margin=margin, dropped=decision.names[0])
+    return decision if margin is None else replace(decision, margin=margin)
 
 
 DEFAULT_ABSTAIN_THRESHOLD = 0.5
