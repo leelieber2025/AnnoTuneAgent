@@ -397,6 +397,6 @@ def test_models_extra_includes_jinja2():
     tomllib = pytest.importorskip("tomllib")
 
     root = Path(__file__).resolve().parents[1]
-    project = tomllib.loads((root / "pyproject.toml").read_text())["project"]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     extra = " ".join(project["optional-dependencies"]["models"])
     assert "transformers" in extra and "jinja2" in extra

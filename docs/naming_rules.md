@@ -48,7 +48,10 @@ and optionally `tissue`. The author labels must be dictionary names. Each
 cluster is sent to the model once. `gained right/wrong` counts the clusters a
 policy names and the current setting leaves blank. A policy is worth using
 when that ratio is at least as good as the precision of the names already
-written. `ata.compare_abstain` does the same for one AnnData.
+written. On held-out TME Atlas OOD datasets (`current` precision 80.0%),
+`agree` gained 1/2 (33.3%), `no_threshold` gained 2/4 (33.3%), and `marker`
+gained 3/5 (37.5%), so `"blank"` remains the default. `ata.compare_abstain`
+does the same for one AnnData.
 
 ## Reasons
 

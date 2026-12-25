@@ -3,6 +3,7 @@
 
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -238,13 +239,14 @@ def test_package_imports_where_os_has_no_getuid():
     import subprocess
     import sys
 
-    code = "import os; del os.getuid; import annotuneagent, annotuneagent.local_lora"
+    code = "import os; hasattr(os, 'getuid') and delattr(os, 'getuid'); import annotuneagent, annotuneagent.local_lora"
     src = str(Path(ll.__file__).resolve().parents[1])
     env = {**os.environ, "PYTHONPATH": src, "USER": os.environ.get("USER") or "test"}
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
     assert done.returncode == 0, done.stderr
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits")
 def test_private_dir_is_created_closed_and_reused(tmp_path):
     import stat
 
@@ -254,6 +256,7 @@ def test_private_dir_is_created_closed_and_reused(tmp_path):
     ll._private_dir(target)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits")
 def test_private_dir_refuses_a_directory_others_can_use(tmp_path):
     shared = tmp_path / "shared"
     shared.mkdir()
@@ -399,6 +402,7 @@ def test_complete_url_refuses_a_long_prompt(monkeypatch):
         ll.complete_url("http://127.0.0.1:8080", "name", "system", "user", maxlen=2048)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits")
 def test_state_in_a_shared_directory_is_not_read(tmp_path, monkeypatch):
     shared = tmp_path / "shared"
     shared.mkdir()

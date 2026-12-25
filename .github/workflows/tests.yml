@@ -41,6 +41,8 @@ jobs:
 
   windows:
     runs-on: windows-latest
+    env:
+      MPLBACKEND: Agg
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

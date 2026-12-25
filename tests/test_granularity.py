@@ -23,35 +23,37 @@ def test_runtime_ontology_uses_packaged_files():
     assert (ontology_dir() / "ontology_map.jsonl").is_file()
 
 
-def load_ontology_blob(payload: dict):
-    path = Path("/tmp/granularity_blob.json")
-    path.write_text(json.dumps(payload))
+def load_ontology_blob(tmp_path: Path, payload: dict):
+    path = tmp_path / "granularity_blob.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
     return load_ontology(path)
 
 
-def test_cycle_is_rejected():
+def test_cycle_is_rejected(tmp_path: Path):
     with pytest.raises(OntologyCycleError, match="A -> B -> A"):
         load_ontology_blob(
+            tmp_path,
             {
                 "source": {"sha256": "cycle"},
                 "labels": {"A": "a", "B": "b"},
                 "parents": {"A": ["B"], "B": ["A"]},
-            }
+            },
         )
 
 
-def test_shortest_path_uses_the_directed_parent_edges():
+def test_shortest_path_uses_the_directed_parent_edges(tmp_path: Path):
     dag = load_ontology_blob(
+        tmp_path,
         {
             "source": {"sha256": "short"},
             "labels": {n: n for n in "ABCDE"},
             "parents": {"A": ["B", "C"], "B": ["D"], "C": ["E"], "E": ["D"]},
-        }
+        },
     )
     assert dag.up_dist("A", "D") == (2, ["A", "B", "D"])
 
 
-def _identity_map(dag):
+def _identity_map(tmp_path: Path, dag):
     rows = []
     for node, label in dag.labels.items():
         rows.append(
@@ -68,20 +70,21 @@ def _identity_map(dag):
                 "ontology": {"name": "t", "sha256": dag.sha256},
             }
         )
-    path = Path("/tmp/granularity_identity_map.jsonl")
-    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    path = tmp_path / "granularity_identity_map.jsonl"
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
     return load_map(path)
 
 
-def test_a_shared_ancestor_is_not_enough_for_sibling():
+def test_a_shared_ancestor_is_not_enough_for_sibling(tmp_path: Path):
     dag = load_ontology_blob(
+        tmp_path,
         {
             "source": {"sha256": "uncle"},
             "labels": {"C": "C", "P": "P", "U": "U", "G": "G"},
             "parents": {"C": ["P"], "P": ["G"], "U": ["G"]},
-        }
+        },
     )
-    item = relation("C", "U", None, dag, _identity_map(dag))
+    item = relation("C", "U", None, dag, _identity_map(tmp_path, dag))
     assert item["relation"] == "unrelated"
     assert item["popv_onestep"] == "no match"
 
