@@ -78,9 +78,9 @@ can adjudicate only those abstained clusters via
 `ModelChain(name=..., escalate=TaskEndpoint(url=..., model=...))` or
 `--escalate-url` / `--escalate-model`. Authentication reads
 `ANNOTUNE_ESCALATE_API_KEY` only (it never forwards `OPENAI_API_KEY`). The
-fallback model is prompted to pick the single best-supported dictionary name
-(preferring a coarser parent when finer subtypes are ambiguous), and its
-proposal still passes dictionary membership and `check_proposal` guardrails.
+fallback model is prompted to pick the most specific well-supported dictionary
+name (falling back to a coarser parent only when sibling subtypes cannot be
+separated), and its proposal still passes dictionary membership and `check_proposal` guardrails.
 For `pericyte`, `DCN` / `Dcn` acts as an advisory negative (surfaced in notes
 without a hard veto).
 

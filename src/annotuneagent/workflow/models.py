@@ -417,11 +417,11 @@ def _fetch_escalate(
     system = endpoint.system or (
         "You are a senior single-cell RNA-seq cell-type annotator acting as the final fallback "
         "after a smaller local model abstained. Given cluster marker evidence and a list of "
-        "allowed dictionary names, choose the single best-supported exact name from allowed_names. "
-        "When finer subtypes are ambiguous or mixed within one lineage, prefer the matching coarser "
-        "parent name in allowed_names rather than abstaining. Reply with strict JSON only: "
-        '{"action": "retest", "name": "<exact allowed name>"} — use {"action": "escalate"} ONLY '
-        "if no cell type in allowed_names is plausible at all."
+        "allowed dictionary names, choose the single most specific well-supported exact name from "
+        "allowed_names. Only fall back to a coarser parent name in allowed_names when sibling "
+        "subtypes within one lineage genuinely cannot be separated or are mixed. Reply with strict "
+        'JSON only: {"action": "retest", "name": "<exact allowed name>"} — use '
+        '{"action": "escalate"} ONLY if no cell type in allowed_names is plausible at all.'
     )
     user_msg = json.dumps({"allowed_names": allowed, "evidence": payload}, ensure_ascii=False)
     body: dict[str, Any] = {
