@@ -52,6 +52,7 @@ def _wf():
 
 ABSTAIN_POLICIES = ("blank", "agree", "marker", "parent")
 ABSENT_POLICIES = ("ignore", "block")
+EVIDENCE_MODES = ("full", "high_only")
 
 
 @dataclass(frozen=True)
@@ -93,6 +94,7 @@ class TaskEndpoint:
     abstain_threshold: float | None = DEFAULT_ABSTAIN_THRESHOLD
     abstain_policy: str = "blank"
     absent_policy: str = "ignore"
+    evidence: str = "full"
     use_low_pos: bool = True
 
     def __post_init__(self) -> None:
@@ -105,6 +107,11 @@ class TaskEndpoint:
             raise ValueError(
                 f"absent_policy must be one of {', '.join(ABSENT_POLICIES)}, "
                 f"got {self.absent_policy!r}"
+            )
+        if self.evidence not in EVIDENCE_MODES:
+            raise ValueError(
+                f"evidence must be one of {', '.join(EVIDENCE_MODES)}, "
+                f"got {self.evidence!r}"
             )
 
 
@@ -426,7 +433,7 @@ def _fetch_escalate(
     if endpoint.model:
         body["model"] = endpoint.model
     headers = {"Content-Type": "application/json"}
-    api_key = os.environ.get("ANNOTUNE_ESCALATE_API_KEY") or os.environ.get("OPENAI_API_KEY")
+    api_key = os.environ.get("ANNOTUNE_ESCALATE_API_KEY")
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     req = urllib.request.Request(
@@ -564,11 +571,15 @@ def _run_models(
         )
         if "marker" in payload:
             raise RuntimeError("model payload must not contain a marker field")
+        if models.name.evidence == "high_only":
+            from ..ablate import UNMEASURED, mask_payload
+
+            payload = mask_payload(payload, {UNMEASURED})
         selected.append((index, cluster, payload))
 
     rule: dict[str, Any] = {
         "absent_policy": models.name.absent_policy,
-        "use_low_pos": models.name.use_low_pos,
+        "use_low_pos": False if models.name.evidence == "high_only" else models.name.use_low_pos,
     }
     workers = min(_model_workers(), max(1, len(selected)))
     invoked: dict[int, tuple[Decision | None, str | None]] = {}

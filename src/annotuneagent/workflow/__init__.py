@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Collection, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -324,6 +325,8 @@ def run(
     if not adata.obs_names.is_unique:
         raise ValueError("obs_names are not unique; call adata.obs_names_make_unique() first")
     if models is not None:
+        if models.name.evidence == "high_only":
+            hypotheses = [replace(item, negative=()) for item in hypotheses]
         _require_model_imports(models)
         _preflight(models)
         if model_clusters is not None:

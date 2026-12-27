@@ -85,6 +85,7 @@ def _model(models: ModelChain) -> dict[str, Any]:
         "abstain_threshold": name.abstain_threshold,
         "abstain_policy": name.abstain_policy,
         "absent_policy": name.absent_policy,
+        "evidence": name.evidence,
         "use_low_pos": name.use_low_pos,
     }
     if models.escalate is not None:

@@ -821,6 +821,11 @@ def _positive_absent(row: dict) -> bool:
     )
 
 
+# Negative markers that warn without issuing a hard severe veto (e.g., vascular
+# pericytes can express DCN in mixed or adventitial contexts).
+_ADVISORY_NEGATIVES = frozenset({("pericyte", "DCN"), ("pericyte", "Dcn")})
+
+
 def check_proposal(
     proposal: str | None,
     hypotheses: list[Hypothesis],
@@ -873,8 +878,12 @@ def check_proposal(
         # includes low_pos so v10.1 calls on sparse/low-detection markers are kept.
         supported = n_sup >= 2
         blocked = bool(support["blocked_by_negative"])
-        severe = bool(support["blocked_by_severe_negative"])
         neg_genes = list(support["negative_genes"])
+        severe = any(
+            (item.name, gene) not in _ADVISORY_NEGATIVES
+            and _negative_severe(resolved_measurements.get(gene))
+            for gene in item.negative
+        )
         if not blocked and absent_policy == "block" and absent_genes(item):
             return "absent", n_sup + n_low, False, []
         if supported and not blocked:

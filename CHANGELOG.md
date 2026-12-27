@@ -17,17 +17,23 @@ All notable changes to this project are documented in this file.
 - `abstain_policy="parent"` backs off to the lowest common dictionary parent
   when a low-margin proposal and the top marker candidate differ and the check
   rule agrees with that parent.
+- `TaskEndpoint(evidence="high_only")` and `--evidence high_only` expose the
+  simplified evidence profile (enriched positive and unmeasured markers only)
+  used in the ablation directly in `run()` and the CLI.
 - Optional `ModelChain(escalate=...)` and `--escalate-url` / `--escalate-model`
   to adjudicate abstained clusters with an OpenAI-compatible stronger LLM while
-  enforcing dictionary membership and `check_proposal` guardrails.
+  enforcing dictionary membership and `check_proposal` guardrails (reads
+  `ANNOTUNE_ESCALATE_API_KEY` only; never forwards `OPENAI_API_KEY`).
 
 ### Fixed
 
-- Removed 6 overly strict negative markers from `markers.tsv` that caused false
-  blocks on pure held-out cell types: `CD14` on human `CD16-positive monocyte`,
-  `GZMK` on human `CD8 TEMRA cell`, `DCN`/`Dcn` on human and mouse `pericyte`,
-  `Ccr2` on mouse `non-classical monocyte`, and `Cd209a` on mouse
-  `plasmacytoid dendritic cell`.
+- Refined 4 overly strict negative markers in `markers.tsv` (`CD14` on human
+  `CD16-positive monocyte`, `GZMK` on human `CD8 TEMRA cell`, `Ccr2` on mouse
+  `non-classical monocyte`, `Cd209a` on mouse `plasmacytoid dendritic cell`)
+  and downgraded `DCN`/`Dcn` on human and mouse `pericyte` to advisory-only
+  (warn in notes without hard veto). Note: because these refinements and the
+  `high_only` ablation were analyzed on the 14 TME Atlas datasets, final
+  independent evaluation of 0.2.7 must use new unseen datasets.
 
 ## [0.2.6] - 2026-12-25
 

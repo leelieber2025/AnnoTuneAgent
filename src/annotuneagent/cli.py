@@ -51,6 +51,7 @@ def _endpoint(
     abstain_threshold: float | None = DEFAULT_ABSTAIN_THRESHOLD,
     abstain_policy: str = "blank",
     absent_policy: str = "ignore",
+    evidence: str = "full",
 ) -> TaskEndpoint:
     return TaskEndpoint(
         url=url,
@@ -62,6 +63,7 @@ def _endpoint(
         abstain_threshold=abstain_threshold,
         abstain_policy=abstain_policy,
         absent_policy=absent_policy,
+        evidence=evidence,
     )
 
 
@@ -74,6 +76,7 @@ def _models(args, parser) -> ModelChain | None:
         return None
     escalate_url = getattr(args, "escalate_url", None)
     escalate_model = getattr(args, "escalate_model", None) or ""
+    evidence = getattr(args, "evidence", "full")
     escalate = (
         TaskEndpoint(url=escalate_url, model=escalate_model) if escalate_url else None
     )
@@ -89,6 +92,7 @@ def _models(args, parser) -> ModelChain | None:
                 args.abstain_threshold,
                 args.abstain_policy,
                 args.absent_policy,
+                evidence,
             ),
             escalate=escalate,
         )
@@ -108,6 +112,7 @@ def _models(args, parser) -> ModelChain | None:
             args.abstain_threshold,
             args.abstain_policy,
             args.absent_policy,
+            evidence,
         ),
         escalate=escalate,
     )
@@ -341,10 +346,19 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--evidence",
+        choices=("full", "high_only"),
+        default="full",
+        help=(
+            "evidence classes passed to the name model and rules: full (default) or high_only "
+            "(enriched positive markers and unmeasured markers only)"
+        ),
+    )
+    parser.add_argument(
         "--escalate-url",
         help=(
             "optional OpenAI-compatible chat completions URL called only when the local name model "
-            "abstains (reads ANNOTUNE_ESCALATE_API_KEY or OPENAI_API_KEY)"
+            "abstains (reads ANNOTUNE_ESCALATE_API_KEY only)"
         ),
     )
     parser.add_argument(

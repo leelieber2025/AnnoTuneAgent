@@ -185,12 +185,82 @@ def test_fetch_escalate_openai_compatible_and_cli_wiring(monkeypatch):
         abstain_threshold=0.5,
         abstain_policy="parent",
         absent_policy="ignore",
+        evidence="high_only",
         escalate_url="https://api.example.com/v1",
         escalate_model="qwen-32b",
     )
     chain = _models(args, parser)
     assert chain is not None
     assert chain.name.abstain_policy == "parent"
+    assert chain.name.evidence == "high_only"
     assert chain.escalate is not None
     assert chain.escalate.url == "https://api.example.com/v1"
     assert chain.escalate.model == "qwen-32b"
+
+
+def test_fetch_escalate_never_forwards_openai_api_key(monkeypatch):
+    seen_headers: dict[str, str | None] = {}
+
+    class _Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            self.close()
+
+    def fake_urlopen(req, timeout=60.0):
+        seen_headers["auth"] = req.get_header("Authorization")
+        reply = {"choices": [{"message": {"content": '{"action": "escalate"}'}}]}
+        return _Resp(json.dumps(reply).encode("utf-8"))
+
+    monkeypatch.delenv("ANNOTUNE_ESCALATE_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-secret-do-not-leak")
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    ep = ata.TaskEndpoint(url="https://untrusted.example.com")
+    assert _fetch_escalate(ep, {"top_genes": []}, ["B cell"]) == Decision("escalate", ())
+    assert seen_headers["auth"] is None
+
+
+def test_pericyte_dcn_is_advisory_not_severe():
+    from annotuneagent.decide import check_proposal
+
+    peri = ata.Hypothesis("pericyte", ("RGS5", "PDGFRB"), negative=("PECAM1", "PTPRC", "DCN"))
+    meas = {
+        "RGS5": _row(3.0, 0.85, 0.05),
+        "PDGFRB": _row(2.5, 0.80, 0.05),
+        "PECAM1": _row(-1.0, 0.02, 0.30),
+        "PTPRC": _row(-1.0, 0.01, 0.40),
+        "DCN": _row(5.0, 0.83, 0.02),
+    }
+    checked = check_proposal("pericyte", [peri], meas)
+    assert checked["reason"] == "conflict"
+    assert checked["negative_genes"] == ["DCN"]
+    assert checked["severe_negative"] is False
+
+
+def test_evidence_high_only_matches_ablate_high_only():
+    from annotuneagent import ablate
+
+    def answer(payload):
+        for hit in payload["dictionary_hits"]:
+            assert hit["low_pos"] == []
+            assert hit["absent_pos"] == []
+            assert hit["neg_high"] == []
+            assert hit["neg_low"] == []
+        return Decision("retest", (_top_hit(payload),), margin=5.0)
+
+    models_hi = ata.ModelChain(name=ata.TaskEndpoint(ask=answer, evidence="high_only"))
+    report = ata.run(_data(), "leiden", species="human", models=models_hi, subcluster=False)
+    models_plain = ata.ModelChain(name=ata.TaskEndpoint(ask=answer))
+    abl = ablate.compare_evidence(
+        _data(),
+        "leiden",
+        "author",
+        models=models_plain,
+        species="human",
+        arms=["high_only"],
+        subcluster=False,
+    )
+    assert {r["cluster"]: r["label"] for r in report["clusters"]} == {
+        r["cluster"]: r["high_only"] for r in abl["clusters"]
+    }
