@@ -98,7 +98,8 @@ semicolons, and only the ones that apply are written:
 
 | Part of the hint | Meaning |
 |---|---|
-| `model abstained, written from the marker score` | Written by `abstain_policy="agree"` or `"marker"`. The title is a marker call, for review |
+| `model abstained, written from the marker score` | Written by `abstain_policy="agree"`, `"marker"`, or `"parent"`. The title is a fallback call, for review |
+| `step: "escalate"` (in `record["rounds"]`) | Recorded when an optional `ModelChain(escalate=...)` fallback LLM adjudicated an abstained cluster (configured endpoint also appears in `report["provenance"]["model"]["escalate"]`) |
 | `model abstained` | The name model answered `escalate` |
 | `model proposed X, margin 0.30 below 0.5` | The model named X, and `abstain_threshold` turned it into an abstention |
 | `model proposed X, blocked by CD3D` | A negative marker of X is enriched |

@@ -33,6 +33,7 @@ changes that:
 | `"blank"` (default) | Nothing |
 | `"agree"` | The name the model proposed below the threshold, when the marker score labeled the cluster with the same name and the check rule agrees |
 | `"marker"` | The same, and a specific marker label the check rule agrees with when the model proposed nothing |
+| `"parent"` | Like `"agree"`, and when the low-margin proposal and the top marker candidate differ, backs off to their lowest common dictionary parent if the check rule agrees with it |
 
 These titles have the reason `abstain_fallback` and are listed in
 `report["review"]`. Which policy is better depends on the data, so measure it
@@ -64,6 +65,24 @@ positive markers are absent.
 
 `python -m annotuneagent.ablate` takes the same manifest as
 `annotuneagent.abstain` and compares the evidence classes, including this rule.
+
+## Evidence profiles and fallback LLM (`escalate`)
+
+`TaskEndpoint(evidence="high_only")`, or `--evidence high_only`, passes only
+enriched positive markers and unmeasured markers to the name model and rules
+(matching the `high_only` arm of `annotuneagent.ablate`). The default is
+`"full"`.
+
+When the local name model abstains, an optional stronger OpenAI-compatible LLM
+can adjudicate only those abstained clusters via
+`ModelChain(name=..., escalate=TaskEndpoint(url=..., model=...))` or
+`--escalate-url` / `--escalate-model`. Authentication reads
+`ANNOTUNE_ESCALATE_API_KEY` only (it never forwards `OPENAI_API_KEY`). The
+fallback model is prompted to pick the single best-supported dictionary name
+(preferring a coarser parent when finer subtypes are ambiguous), and its
+proposal still passes dictionary membership and `check_proposal` guardrails.
+For `pericyte`, `DCN` / `Dcn` acts as an advisory negative (surfaced in notes
+without a hard veto).
 
 ## Reasons
 
