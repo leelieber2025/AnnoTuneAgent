@@ -34,7 +34,9 @@ def test_common_parent_finds_lowest_common_ancestor():
     assert _common_parent("naive CD4 T cell", "memory CD4 T cell", parents) == (
         "CD4-positive, alpha-beta T cell"
     )
-    assert _common_parent("naive CD4 T cell", "CD8-positive, alpha-beta T cell", parents) == "T cell"
+    assert (
+        _common_parent("naive CD4 T cell", "CD8-positive, alpha-beta T cell", parents) == "T cell"
+    )
     assert _common_parent("naive CD4 T cell", "B cell", parents) is None
 
 
@@ -61,17 +63,13 @@ def test_abstain_fallback_parent_backs_off_to_validated_lca():
     # agree rejects differing dropped vs marker; parent backs off to validated LCA.
     assert _abstain_fallback("agree", dropped, "memory CD4 T cell", [], hyps, meas) is None
     assert (
-        _abstain_fallback(
-            "parent", dropped, "memory CD4 T cell", [], hyps, meas, parents=parents
-        )
+        _abstain_fallback("parent", dropped, "memory CD4 T cell", [], hyps, meas, parents=parents)
         == "CD4-positive, alpha-beta T cell"
     )
     # Without parent support in measurements, parent policy refuses to write it.
     weak = {**meas, "CD4": _row(-0.5, 0.02, 0.20)}
     assert (
-        _abstain_fallback(
-            "parent", dropped, "memory CD4 T cell", [], hyps, weak, parents=parents
-        )
+        _abstain_fallback("parent", dropped, "memory CD4 T cell", [], hyps, weak, parents=parents)
         is None
     )
 
@@ -101,7 +99,9 @@ def test_escalate_endpoint_runs_only_on_abstained_clusters_and_is_checked():
     assert by_cl["NK cell"]["label"] == "NK cell"
     assert by_cl["fibroblast"]["label"] == "fibroblast"
     b_rec = next(r for r in report["records"] if r["cluster"] == "B cell")
-    assert any(rd.get("step") == "escalate" and rd.get("names") == ["B cell"] for rd in b_rec["rounds"])
+    assert any(
+        rd.get("step") == "escalate" and rd.get("names") == ["B cell"] for rd in b_rec["rounds"]
+    )
 
 
 def test_escalate_rejects_off_dictionary_name_and_survives_errors():
@@ -144,8 +144,14 @@ def test_escalate_rejects_off_dictionary_name_and_survives_errors():
 
 
 def test_fetch_escalate_openai_compatible_and_cli_wiring(monkeypatch):
-    assert _escalate_chat_url("https://api.example.com") == "https://api.example.com/v1/chat/completions"
-    assert _escalate_chat_url("https://api.example.com/v1/") == "https://api.example.com/v1/chat/completions"
+    assert (
+        _escalate_chat_url("https://api.example.com")
+        == "https://api.example.com/v1/chat/completions"
+    )
+    assert (
+        _escalate_chat_url("https://api.example.com/v1/")
+        == "https://api.example.com/v1/chat/completions"
+    )
     assert (
         _escalate_chat_url("https://api.example.com/v1/chat/completions")
         == "https://api.example.com/v1/chat/completions"
@@ -164,7 +170,11 @@ def test_fetch_escalate_openai_compatible_and_cli_wiring(monkeypatch):
         seen_req["url"] = req.full_url
         seen_req["auth"] = req.get_header("Authorization")
         seen_req["body"] = json.loads(req.data.decode("utf-8"))
-        reply = {"choices": [{"message": {"content": '```json\n{"action": "retest", "name": "B cell"}\n```'}}]}
+        reply = {
+            "choices": [
+                {"message": {"content": '```json\n{"action": "retest", "name": "B cell"}\n```'}}
+            ]
+        }
         return _Resp(json.dumps(reply).encode("utf-8"))
 
     monkeypatch.setenv("ANNOTUNE_ESCALATE_API_KEY", "test-key")

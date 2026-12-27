@@ -110,8 +110,7 @@ class TaskEndpoint:
             )
         if self.evidence not in EVIDENCE_MODES:
             raise ValueError(
-                f"evidence must be one of {', '.join(EVIDENCE_MODES)}, "
-                f"got {self.evidence!r}"
+                f"evidence must be one of {', '.join(EVIDENCE_MODES)}, got {self.evidence!r}"
             )
 
 
@@ -733,8 +732,10 @@ def _run_models(
         if isinstance(absent, list) and absent:
             rounds[-1]["absent_genes"] = list(absent)
         fallback = None
-        if name is None and name_error is None and (
-            labeled or (models.name.abstain_policy == "parent" and top is not None)
+        if (
+            name is None
+            and name_error is None
+            and (labeled or (models.name.abstain_policy == "parent" and top is not None))
         ):
             parent_map = parents_for(species=species, tissue=tissue) if species else None
             fallback = _abstain_fallback(

@@ -77,9 +77,7 @@ def _models(args, parser) -> ModelChain | None:
     escalate_url = getattr(args, "escalate_url", None)
     escalate_model = getattr(args, "escalate_model", None) or ""
     evidence = getattr(args, "evidence", "full")
-    escalate = (
-        TaskEndpoint(url=escalate_url, model=escalate_model) if escalate_url else None
-    )
+    escalate = TaskEndpoint(url=escalate_url, model=escalate_model) if escalate_url else None
     if args.base and not any(specified):
         return ModelChain(
             name=_endpoint(
