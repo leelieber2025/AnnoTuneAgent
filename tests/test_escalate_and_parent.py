@@ -185,6 +185,11 @@ def test_fetch_escalate_openai_compatible_and_cli_wiring(monkeypatch):
     assert seen_req["url"] == "https://api.example.com/v1/chat/completions"
     assert seen_req["auth"] == "Bearer test-key"
     assert seen_req["body"]["model"] == "gpt-4o-mini"
+    assert seen_req["body"]["max_tokens"] == 1024
+
+    ep_custom = ata.TaskEndpoint(url="https://api.example.com", model="grok-reasoning", maxlen=2048)
+    _fetch_escalate(ep_custom, {"top_genes": []}, ["B cell", "T cell"])
+    assert seen_req["body"]["max_tokens"] == 2048
 
     parser = _parser()
     args = SimpleNamespace(

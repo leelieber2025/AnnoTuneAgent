@@ -427,7 +427,7 @@ def _fetch_escalate(
             {"role": "user", "content": user_msg},
         ],
         "temperature": 0.0,
-        "max_tokens": 128,
+        "max_tokens": endpoint.maxlen or 1024,
     }
     if endpoint.model:
         body["model"] = endpoint.model
@@ -443,9 +443,16 @@ def _fetch_escalate(
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         data = json.loads(resp.read().decode("utf-8"))
-    content = str(data["choices"][0]["message"]["content"]).strip()
+    content = str(data["choices"][0]["message"].get("content") or "").strip()
+    content = re.sub(r"<think>.*?</think>", "", content, flags=re.S).strip()
     content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content, flags=re.S).strip()
-    parsed = json.loads(content)
+    try:
+        parsed = json.loads(content)
+    except json.JSONDecodeError:
+        match = re.search(r"\{[^{}]*\}", content)
+        if match is None:
+            raise
+        parsed = json.loads(match.group(0))
     action = str(parsed.get("action") or "escalate").strip().lower()
     proposed = parsed.get("name")
     if action == "retest" and isinstance(proposed, str) and proposed in allowed:
