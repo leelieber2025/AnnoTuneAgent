@@ -345,11 +345,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--evidence",
-        choices=("full", "high_only"),
+        choices=("full", "high_only", "high_neg"),
         default="full",
         help=(
-            "evidence classes passed to the name model and rules: full (default) or high_only "
-            "(enriched positive markers and unmeasured markers only)"
+            "evidence classes passed to the name model and rules: full (default), high_only "
+            "(enriched positive and unmeasured markers only), or high_neg (also keeps negative markers)"
         ),
     )
     parser.add_argument(

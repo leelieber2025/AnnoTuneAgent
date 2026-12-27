@@ -52,7 +52,7 @@ def _wf():
 
 ABSTAIN_POLICIES = ("blank", "agree", "marker", "parent")
 ABSENT_POLICIES = ("ignore", "block")
-EVIDENCE_MODES = ("full", "high_only")
+EVIDENCE_MODES = ("full", "high_only", "high_neg")
 
 
 @dataclass(frozen=True)
@@ -580,15 +580,18 @@ def _run_models(
         )
         if "marker" in payload:
             raise RuntimeError("model payload must not contain a marker field")
-        if models.name.evidence == "high_only":
-            from ..ablate import UNMEASURED, mask_payload
+        if models.name.evidence in {"high_only", "high_neg"}:
+            from ..ablate import NEGATIVE, UNMEASURED, mask_payload
 
-            payload = mask_payload(payload, {UNMEASURED})
+            keep = {UNMEASURED} if models.name.evidence == "high_only" else {UNMEASURED, NEGATIVE}
+            payload = mask_payload(payload, keep)
         selected.append((index, cluster, payload))
 
     rule: dict[str, Any] = {
         "absent_policy": models.name.absent_policy,
-        "use_low_pos": False if models.name.evidence == "high_only" else models.name.use_low_pos,
+        "use_low_pos": (
+            False if models.name.evidence in {"high_only", "high_neg"} else models.name.use_low_pos
+        ),
     }
     workers = min(_model_workers(), max(1, len(selected)))
     invoked: dict[int, tuple[Decision | None, str | None]] = {}
