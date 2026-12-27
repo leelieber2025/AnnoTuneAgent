@@ -102,6 +102,9 @@ def _model_note(record: dict) -> str | None:
     against = check.get("negative_genes") or []
     if against:
         return f"model proposed {names[0]}, blocked by {', '.join(against[:4])}"
+    absent = check.get("absent_genes") or []
+    if absent:
+        return f"model proposed {names[0]}, absent markers {', '.join(absent[:4])}"
     if not check.get("proposal_support"):
         return f"model proposed {names[0]}, no marker supports it"
     return f"model proposed {names[0]}, not kept by the check rule"

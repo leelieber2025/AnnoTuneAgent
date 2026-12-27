@@ -50,6 +50,7 @@ def _endpoint(
     server: str | None,
     abstain_threshold: float | None = DEFAULT_ABSTAIN_THRESHOLD,
     abstain_policy: str = "blank",
+    absent_policy: str = "ignore",
 ) -> TaskEndpoint:
     return TaskEndpoint(
         url=url,
@@ -60,6 +61,7 @@ def _endpoint(
         server=server,
         abstain_threshold=abstain_threshold,
         abstain_policy=abstain_policy,
+        absent_policy=absent_policy,
     )
 
 
@@ -70,6 +72,11 @@ def _models(args, parser) -> ModelChain | None:
     ]
     if not any(specified) and not args.base:
         return None
+    escalate_url = getattr(args, "escalate_url", None)
+    escalate_model = getattr(args, "escalate_model", None) or ""
+    escalate = (
+        TaskEndpoint(url=escalate_url, model=escalate_model) if escalate_url else None
+    )
     if args.base and not any(specified):
         return ModelChain(
             name=_endpoint(
@@ -81,7 +88,9 @@ def _models(args, parser) -> ModelChain | None:
                 args.server,
                 args.abstain_threshold,
                 args.abstain_policy,
+                args.absent_policy,
             ),
+            escalate=escalate,
         )
     if args.name_adapter:
         if args.name_url:
@@ -98,7 +107,9 @@ def _models(args, parser) -> ModelChain | None:
             args.server,
             args.abstain_threshold,
             args.abstain_policy,
+            args.absent_policy,
         ),
+        escalate=escalate,
     )
 
 
@@ -311,13 +322,34 @@ def _parser() -> argparse.ArgumentParser:
         help="override retest to escalate when action logit margin is below this threshold, or 'none' to disable (default: 0.5)",
     )
     parser.add_argument(
+        "--absent-policy",
+        choices=("ignore", "block"),
+        default="ignore",
+        help=(
+            "block lets the check rule drop a name when at least half of its measured positive "
+            "markers are absent here and expressed in other cells"
+        ),
+    )
+    parser.add_argument(
         "--abstain-policy",
         choices=ABSTAIN_POLICIES,
         default="blank",
         help=(
             "when the model abstains: blank leaves no title, agree writes a low-margin name that "
-            "the markers and the check rule support, marker also writes a specific marker label"
+            "the markers and the check rule support, marker also writes a specific marker label, "
+            "parent backs off to the common dictionary parent when low-margin name and markers differ"
         ),
+    )
+    parser.add_argument(
+        "--escalate-url",
+        help=(
+            "optional OpenAI-compatible chat completions URL called only when the local name model "
+            "abstains (reads ANNOTUNE_ESCALATE_API_KEY or OPENAI_API_KEY)"
+        ),
+    )
+    parser.add_argument(
+        "--escalate-model",
+        help="model name sent to --escalate-url",
     )
     parser.add_argument("--name-adapter", help="name LoRA GGUF loaded on the base")
     parser.add_argument(

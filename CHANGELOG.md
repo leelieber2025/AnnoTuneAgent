@@ -2,7 +2,32 @@
 
 All notable changes to this project are documented in this file.
 
-## [Unreleased]
+## [0.2.7] - 2026-12-27
+
+### Added
+
+- `TaskEndpoint(absent_policy="block")` and `--absent-policy block`. The check
+  rule drops a name when at least half of its measured positive markers are
+  absent from the cluster and expressed in other cells. The default, `ignore`,
+  keeps the titles of 0.2.6.
+- `python -m annotuneagent.ablate` compares evidence classes (low-detection,
+  absent, negative, unmeasured) on datasets with author labels, with `--rescore`,
+  reference-quality filters (`--min-labeled`, `--min-purity`), and per-cluster
+  action margins.
+- `abstain_policy="parent"` backs off to the lowest common dictionary parent
+  when a low-margin proposal and the top marker candidate differ and the check
+  rule agrees with that parent.
+- Optional `ModelChain(escalate=...)` and `--escalate-url` / `--escalate-model`
+  to adjudicate abstained clusters with an OpenAI-compatible stronger LLM while
+  enforcing dictionary membership and `check_proposal` guardrails.
+
+### Fixed
+
+- Removed 6 overly strict negative markers from `markers.tsv` that caused false
+  blocks on pure held-out cell types: `CD14` on human `CD16-positive monocyte`,
+  `GZMK` on human `CD8 TEMRA cell`, `DCN`/`Dcn` on human and mouse `pericyte`,
+  `Ccr2` on mouse `non-classical monocyte`, and `Cd209a` on mouse
+  `plasmacytoid dendritic cell`.
 
 ## [0.2.6] - 2026-12-25
 

@@ -6,12 +6,15 @@
 from __future__ import annotations
 
 import http.client
+import json
 import logging
 import os
+import re
 import sys
 import threading
 import time
 import urllib.error
+import urllib.request
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -35,6 +38,7 @@ from ..evidence import cluster_mask, marker_statistics, resolve_gene_aliases
 from ..hypotheses import Hypothesis
 from ..local_lora import ServerError
 from ..local_lora import complete as _ORIGINAL_COMPLETE
+from ..markers import parents_for
 from .explain import short_error
 from .rules import _lineage_resources, settle_cluster
 from .subcluster import _annotate, _in_matrix, _retest_hypotheses, kept_names
@@ -46,7 +50,8 @@ def _wf():
     return sys.modules["annotuneagent.workflow"]
 
 
-ABSTAIN_POLICIES = ("blank", "agree", "marker")
+ABSTAIN_POLICIES = ("blank", "agree", "marker", "parent")
+ABSENT_POLICIES = ("ignore", "block")
 
 
 @dataclass(frozen=True)
@@ -62,9 +67,18 @@ class TaskEndpoint:
       agrees with it.
     - ``"marker"`` does that, and also writes a program-specific marker label
       the check rule agrees with when the model proposed nothing.
+    - ``"parent"`` behaves like ``"agree"``, and when the low-margin proposal
+      and the top marker candidate differ, backs off to their lowest common
+      dictionary parent if the check rule agrees with it.
 
     A name written this way has the status ``review``.
     ``annotuneagent.abstain`` compares the policies on labeled data.
+
+    ``absent_policy="block"`` lets the check rule drop a name when at least
+    half of its measured positive markers are absent from the cluster and
+    expressed in other cells. ``"ignore"``, the default, leaves that evidence
+    to the model. ``use_low_pos=False`` stops the check rule from counting
+    low-detection markers as support. ``annotuneagent.ablate`` uses both.
     """
 
     url: str | None = None
@@ -75,8 +89,11 @@ class TaskEndpoint:
     base: str = ""
     tokenizer: str | None = None
     server: str | None = None
+    model: str = ""
     abstain_threshold: float | None = DEFAULT_ABSTAIN_THRESHOLD
     abstain_policy: str = "blank"
+    absent_policy: str = "ignore"
+    use_low_pos: bool = True
 
     def __post_init__(self) -> None:
         if self.abstain_policy not in ABSTAIN_POLICIES:
@@ -84,11 +101,17 @@ class TaskEndpoint:
                 f"abstain_policy must be one of {', '.join(ABSTAIN_POLICIES)}, "
                 f"got {self.abstain_policy!r}"
             )
+        if self.absent_policy not in ABSENT_POLICIES:
+            raise ValueError(
+                f"absent_policy must be one of {', '.join(ABSENT_POLICIES)}, "
+                f"got {self.absent_policy!r}"
+            )
 
 
 @dataclass(frozen=True)
 class ModelChain:
     name: TaskEndpoint
+    escalate: TaskEndpoint | None = None
 
 
 def _renders_with_tokenizer(models: ModelChain) -> bool:
@@ -311,6 +334,23 @@ def _preflight(models: ModelChain) -> None:
     check_local_files(name.base, adapter=name.adapter, url=name.server)
 
 
+def _common_parent(left: str, right: str, parents: dict[str, str]) -> str | None:
+    """Lowest common dictionary ancestor of ``left`` and ``right``, or None."""
+    right_chain: set[str] = set()
+    cur: str | None = right
+    while cur is not None and cur not in right_chain:
+        right_chain.add(cur)
+        cur = parents.get(cur)
+    seen: set[str] = set()
+    cur = left
+    while cur is not None and cur not in seen:
+        if cur in right_chain:
+            return cur
+        seen.add(cur)
+        cur = parents.get(cur)
+    return None
+
+
 def _abstain_fallback(
     policy: str,
     decision: Decision | None,
@@ -318,8 +358,11 @@ def _abstain_fallback(
     ranking: list[dict[str, Any]],
     hypotheses: list[Hypothesis],
     measurements: dict[str, dict] | None,
+    *,
+    parents: dict[str, str] | None = None,
+    **rule: Any,
 ) -> str | None:
-    """The marker label a policy may write after an abstention. See ``TaskEndpoint``."""
+    """The marker or parent label a policy may write after an abstention. See ``TaskEndpoint``."""
     if policy == "blank" or marker is None or measurements is None:
         return None
     dropped = None if decision is None else decision.dropped
@@ -329,12 +372,79 @@ def _abstain_fallback(
         )
         if policy != "marker" or not specific:
             return None
-    elif dropped != marker:
+        candidate = marker
+    elif dropped == marker:
+        candidate = marker
+    elif policy == "parent" and parents:
+        lca = _common_parent(dropped, marker, parents)
+        if lca is None:
+            return None
+        candidate = lca
+    else:
         # Two different names are a conflict, not support for either.
         return None
-    if check_proposal(marker, hypotheses, measurements)["action"] != "agree":
+    if check_proposal(candidate, hypotheses, measurements, **rule)["action"] != "agree":
         return None
-    return marker
+    return candidate
+
+
+def _escalate_chat_url(url: str) -> str:
+    clean = url.rstrip("/")
+    if clean.endswith("/chat/completions"):
+        return clean
+    if clean.endswith("/v1"):
+        return clean + "/chat/completions"
+    return clean + "/v1/chat/completions"
+
+
+def _fetch_escalate(
+    endpoint: TaskEndpoint,
+    payload: dict[str, Any],
+    allowed: list[str],
+    timeout: float = 60.0,
+) -> Decision:
+    """Ask an optional stronger OpenAI-compatible LLM to adjudicate an abstained cluster."""
+    if endpoint.ask is not None:
+        return endpoint.ask(payload)
+    if not endpoint.url:
+        raise ValueError("escalate endpoint requires url or ask")
+    system = endpoint.system or (
+        "You are a single-cell RNA-seq cell-type annotator. "
+        "Given cluster marker evidence and a list of allowed dictionary names, "
+        'reply with strict JSON only: {"action": "retest", "name": "<exact allowed name>"} '
+        'or {"action": "escalate"} if the cluster is mixed, ambiguous, or not in the list.'
+    )
+    user_msg = json.dumps({"allowed_names": allowed, "evidence": payload}, ensure_ascii=False)
+    body: dict[str, Any] = {
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user_msg},
+        ],
+        "temperature": 0.0,
+        "max_tokens": 128,
+    }
+    if endpoint.model:
+        body["model"] = endpoint.model
+    headers = {"Content-Type": "application/json"}
+    api_key = os.environ.get("ANNOTUNE_ESCALATE_API_KEY") or os.environ.get("OPENAI_API_KEY")
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    req = urllib.request.Request(
+        _escalate_chat_url(endpoint.url),
+        data=json.dumps(body).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    content = str(data["choices"][0]["message"]["content"]).strip()
+    content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content, flags=re.S).strip()
+    parsed = json.loads(content)
+    action = str(parsed.get("action") or "escalate").strip().lower()
+    proposed = parsed.get("name")
+    if action == "retest" and isinstance(proposed, str) and proposed in allowed:
+        return Decision("retest", (proposed,))
+    return Decision("escalate", ())
 
 
 def _declared_genes(hypotheses: list[Hypothesis], present: set[str]) -> list[str]:
@@ -456,6 +566,10 @@ def _run_models(
             raise RuntimeError("model payload must not contain a marker field")
         selected.append((index, cluster, payload))
 
+    rule: dict[str, Any] = {
+        "absent_policy": models.name.absent_policy,
+        "use_low_pos": models.name.use_low_pos,
+    }
     workers = min(_model_workers(), max(1, len(selected)))
     invoked: dict[int, tuple[Decision | None, str | None]] = {}
     if workers > 1:
@@ -517,6 +631,25 @@ def _run_models(
             if decision is not None and decision.dropped is not None:
                 rounds[-1]["dropped"] = decision.dropped
                 rounds[-1]["threshold"] = models.name.abstain_threshold
+        if name is None and name_error is None and models.escalate is not None:
+            allowed_list = sorted(known_names)
+            try:
+                esc_decision = _fetch_escalate(models.escalate, payload, allowed_list)
+            except Exception as exc:
+                rounds.append({"step": "escalate", "status": "failed", "error": short_error(exc)})
+            else:
+                esc_name = esc_decision.names[0] if esc_decision.names else None
+                if esc_name is not None and esc_name not in known_names:
+                    esc_name = None
+                rounds.append(
+                    {
+                        "step": "escalate",
+                        "action": esc_decision.action if esc_name else "escalate",
+                        "names": [esc_name] if esc_name else [],
+                    }
+                )
+                if esc_name is not None:
+                    name = esc_name
         measurements = dict(base_measurements[cluster]) if cluster in base_measurements else None
         added: list[Hypothesis] = []
         if name is not None and record.get("status") != "label":
@@ -571,7 +704,7 @@ def _run_models(
         if measurements is None:
             checked = {"action": "escalate", "name": None, "reason": "no_measurements"}
         else:
-            checked = check_proposal(name, [*kept, *added], measurements)
+            checked = check_proposal(name, [*kept, *added], measurements, **rule)
         also_clean = checked.get("also_clean")
         against = checked.get("negative_genes")
         rounds.append(
@@ -585,10 +718,23 @@ def _run_models(
                 "negative_genes": list(against) if isinstance(against, (list, tuple)) else [],
             }
         )
+        absent = checked.get("absent_genes")
+        if isinstance(absent, list) and absent:
+            rounds[-1]["absent_genes"] = list(absent)
         fallback = None
-        if name is None and name_error is None and labeled:
+        if name is None and name_error is None and (
+            labeled or (models.name.abstain_policy == "parent" and top is not None)
+        ):
+            parent_map = parents_for(species=species, tissue=tissue) if species else None
             fallback = _abstain_fallback(
-                models.name.abstain_policy, decision, top, ranking, [*kept, *added], measurements
+                models.name.abstain_policy,
+                decision,
+                top,
+                ranking,
+                [*kept, *added],
+                measurements,
+                parents=parent_map,
+                **rule,
             )
         settled = settle_cluster(
             marker=top,

@@ -53,6 +53,18 @@ written. On held-out TME Atlas OOD datasets (`current` precision 80.0%),
 gained 3/5 (37.5%), so `"blank"` remains the default. `ata.compare_abstain`
 does the same for one AnnData.
 
+## Absent markers
+
+A positive marker is absent when at most 5% of the cluster and at least 15% of
+the other cells express it. A gene that is rare everywhere is not counted,
+because it may be dropout. The name model always sees these genes. By default
+the check rule does not act on them. `TaskEndpoint(absent_policy="block")`, or
+`--absent-policy block`, drops a name when at least half of its measured
+positive markers are absent.
+
+`python -m annotuneagent.ablate` takes the same manifest as
+`annotuneagent.abstain` and compares the evidence classes, including this rule.
+
 ## Reasons
 
 - `cytotoxic_mixture`: both NK and T programs are enriched (either both panels

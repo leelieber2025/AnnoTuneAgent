@@ -84,7 +84,16 @@ def _model(models: ModelChain) -> dict[str, Any]:
         "maxlen": _task_maxlen(name),
         "abstain_threshold": name.abstain_threshold,
         "abstain_policy": name.abstain_policy,
+        "absent_policy": name.absent_policy,
+        "use_low_pos": name.use_low_pos,
     }
+    if models.escalate is not None:
+        esc: dict[str, Any] = {"source": "ask" if models.escalate.ask is not None else "openai"}
+        if models.escalate.url:
+            esc["url"] = _public_url(models.escalate.url)
+        if models.escalate.model:
+            esc["model"] = models.escalate.model
+        found["escalate"] = esc
     if name.ask is not None:
         return {"source": "ask", **found}
     from ..local_lora import _base_url, _get_json, service_url

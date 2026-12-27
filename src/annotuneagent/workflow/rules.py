@@ -226,7 +226,10 @@ def settle_cluster(
         check is not None
         and name
         and int(check.get("proposal_support") or 0) >= 1  # type: ignore[call-overload]
-        and (str(check.get("reason") or "") != "conflict" or check.get("severe_negative") is False)
+        and (
+            str(check.get("reason") or "") not in {"conflict", "absent"}
+            or (check.get("reason") == "conflict" and check.get("severe_negative") is False)
+        )
     ):
         # Preserve a v10.1 model call that has verified marker support (incl. low_pos)
         # even when sparse/snRNA detection falls below the 50% majority panel cut.
@@ -290,10 +293,12 @@ def _choose_label(
             # or a negative conflict with <2 positive markers vetoes the proposal.
             # When v10.1 already saw a moderate negative marker and still proposed a type with
             # >=2 positive markers, trust the model and surface the negative marker as a note.
-            if reason == "conflict":
+            # "absent" (absent_policy="block") is settled like a severe negative.
+            if reason in {"conflict", "absent"}:
                 severe_neg = check.get("severe_negative", True)
                 if (
-                    severe_neg is False
+                    reason == "conflict"
+                    and severe_neg is False
                     and prop_support >= 1
                     and (ontology_names is None or model_name in ontology_names)
                 ):
@@ -624,9 +629,11 @@ def _mature_nkt_intersection(name: str | None, ranking: list[dict] | None) -> bo
 
 
 def _nkt_name_rejected(check: dict[str, object] | None) -> bool:
-    """True when the check rule blocked the name with a severe negative."""
+    """True when the check rule blocked the name with a severe negative or absent markers."""
     if check is None:
         return False
+    if check.get("reason") == "absent":
+        return True
     if str(check.get("reason") or "") != "conflict":
         return False
     return check.get("severe_negative", True) is not False

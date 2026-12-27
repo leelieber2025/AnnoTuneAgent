@@ -66,6 +66,9 @@ LOW_POS_MIN_PCT_DIFF = 0.05
 ABSENT_MIN_PCT_OUT = 0.15
 ABSENT_MAX_PCT_IN = 0.05
 ABSENT_MAX_LOGFC = -0.5
+# With ``absent_policy="block"`` the check rule drops a name when at least this
+# share of its measured positive markers is absent.
+ABSENT_BLOCK_FRACTION = 0.5
 
 # Stratified negative marker thresholds.
 NEG_HIGH_PCT_IN = 0.25
@@ -804,10 +807,27 @@ def _low_positive_specific(row: dict) -> bool:
     )
 
 
+def _positive_absent(row: dict) -> bool:
+    """A positive marker other cells of this sample express and this cluster does not.
+
+    A gene that is rare everywhere is not absent: it may be dropout. As in
+    ``_low_positive_specific``, the pseudocount makes ``ABSENT_MAX_LOGFC`` too
+    strict for a weakly expressed gene, so the detection limits decide.
+    """
+    return (
+        float(row["logfc"]) < 0
+        and float(row["pct_in"]) <= ABSENT_MAX_PCT_IN
+        and float(row.get("pct_out", 0.0)) >= ABSENT_MIN_PCT_OUT
+    )
+
+
 def check_proposal(
     proposal: str | None,
     hypotheses: list[Hypothesis],
     measurements: dict[str, dict],
+    *,
+    absent_policy: str = "ignore",
+    use_low_pos: bool = True,
 ) -> dict[str, object]:
     """Keep, replace, or drop a proposed name using marker measurements.
 
@@ -815,6 +835,11 @@ def check_proposal(
     A blocking negative has pct_in of at least 0.25 and logfc of at least 1.
     The proposal stays with two supporting markers and no blocking negative.
     One other supported candidate replaces it. Any other case drops it.
+
+    ``absent_policy="block"`` also drops a name, and does not offer it as a
+    replacement, when at least ``ABSENT_BLOCK_FRACTION`` of its measured
+    positive markers is absent here and expressed in other cells.
+    ``use_low_pos=False`` does not count low-detection markers as support.
     """
     by_name: dict[str, Hypothesis] = {}
     for item in hypotheses:
@@ -832,12 +857,17 @@ def check_proposal(
         if canon != actual:
             resolved_measurements[canon] = resolved_measurements[actual]
 
+    def absent_genes(item: Hypothesis) -> list[str]:
+        measured = [gene for gene in item.positive if gene in resolved_measurements]
+        absent = [gene for gene in measured if _positive_absent(resolved_measurements[gene])]
+        return absent if absent and len(absent) >= ABSENT_BLOCK_FRACTION * len(measured) else []
+
     def support_info(item: Hypothesis) -> tuple[str, int, bool, list[str]]:
         pos_genes = list(dict.fromkeys((*item.positive, *item.support)))
         rows = [resolved_measurements[gene] for gene in pos_genes if gene in resolved_measurements]
         support = trial_support(rows, list(item.negative), resolved_measurements)
         n_sup = int(support["n_positive_supported_detected"])
-        n_low = int(support["n_positive_low_specific"])
+        n_low = int(support["n_positive_low_specific"]) if use_low_pos else 0
         # Strict clean agreement still requires >=2 regular positive markers (so 88/12
         # mixed clusters are not blocked from subclustering), while proposal_support
         # includes low_pos so v10.1 calls on sparse/low-detection markers are kept.
@@ -845,6 +875,8 @@ def check_proposal(
         blocked = bool(support["blocked_by_negative"])
         severe = bool(support["blocked_by_severe_negative"])
         neg_genes = list(support["negative_genes"])
+        if not blocked and absent_policy == "block" and absent_genes(item):
+            return "absent", n_sup + n_low, False, []
         if supported and not blocked:
             return "clean", n_sup + n_low, False, []
         if blocked:
@@ -878,6 +910,17 @@ def check_proposal(
             "proposal_support": prop_support,
             "severe_negative": prop_severe,
             "negative_genes": prop_neg_genes,
+        }
+    if state == "absent":
+        return {
+            "action": "escalate",
+            "name": None,
+            "reason": "absent",
+            "also_clean": clean,
+            "proposal_support": prop_support,
+            "severe_negative": False,
+            "negative_genes": [],
+            "absent_genes": absent_genes(by_name[str(proposal)]),
         }
     if len(clean) == 1:
         return {

@@ -13,7 +13,7 @@ import annotuneagent as ata
 print(ata.__version__)
 ```
 
-The version is set in `src/annotuneagent/_version.py` (currently **0.2.6**).
+The version is set in `src/annotuneagent/_version.py` (currently **0.2.7**).
 
 From a checkout:
 
