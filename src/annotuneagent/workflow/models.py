@@ -407,7 +407,7 @@ def _fetch_escalate(
     endpoint: TaskEndpoint,
     payload: dict[str, Any],
     allowed: list[str],
-    timeout: float = 60.0,
+    timeout: float = 180.0,
 ) -> Decision:
     """Ask an optional stronger OpenAI-compatible LLM to adjudicate an abstained cluster."""
     if endpoint.ask is not None:
