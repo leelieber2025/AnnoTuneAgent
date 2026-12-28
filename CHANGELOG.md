@@ -17,9 +17,10 @@ All notable changes to this project are documented in this file.
 - `abstain_policy="parent"` backs off to the lowest common dictionary parent
   when a low-margin proposal and the top marker candidate differ and the check
   rule agrees with that parent.
-- `TaskEndpoint(evidence="high_only")` and `--evidence high_only` expose the
-  simplified evidence profile (enriched positive and unmeasured markers only)
-  used in the ablation directly in `run()` and the CLI.
+- `TaskEndpoint(evidence=...)` and `--evidence high_neg|high_only|full` expose
+  the evidence profiles directly in `run()` and the CLI. Default is now
+  `"high_neg"` (enriched positive, unmeasured, and negative markers, omitting
+  `low_pos` and `absent_pos`) to match the v15 GGUF weights.
 - Optional `ModelChain(escalate=...)` and `--escalate-url` / `--escalate-model`
   to adjudicate abstained clusters with an OpenAI-compatible stronger LLM while
   enforcing dictionary membership and `check_proposal` guardrails (reads

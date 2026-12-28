@@ -51,7 +51,7 @@ def _endpoint(
     abstain_threshold: float | None = DEFAULT_ABSTAIN_THRESHOLD,
     abstain_policy: str = "blank",
     absent_policy: str = "ignore",
-    evidence: str = "full",
+    evidence: str = "high_neg",
 ) -> TaskEndpoint:
     return TaskEndpoint(
         url=url,
@@ -76,7 +76,7 @@ def _models(args, parser) -> ModelChain | None:
         return None
     escalate_url = getattr(args, "escalate_url", None)
     escalate_model = getattr(args, "escalate_model", None) or ""
-    evidence = getattr(args, "evidence", "full")
+    evidence = getattr(args, "evidence", "high_neg")
     escalate = TaskEndpoint(url=escalate_url, model=escalate_model) if escalate_url else None
     if args.base and not any(specified):
         return ModelChain(
@@ -345,11 +345,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--evidence",
-        choices=("full", "high_only", "high_neg"),
-        default="full",
+        choices=("high_neg", "high_only", "full"),
+        default="high_neg",
         help=(
-            "evidence classes passed to the name model and rules: full (default), high_only "
-            "(enriched positive and unmeasured markers only), or high_neg (also keeps negative markers)"
+            "evidence classes passed to the name model and rules: high_neg (default; enriched "
+            "positive, unmeasured, and negative markers), high_only (without negative markers), "
+            "or full (legacy v11 schema including low_pos and absent_pos)"
         ),
     )
     parser.add_argument(

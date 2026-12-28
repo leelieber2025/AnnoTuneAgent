@@ -68,10 +68,11 @@ positive markers are absent.
 
 ## Evidence profiles and fallback LLM (`escalate`)
 
-`TaskEndpoint(evidence="high_only")`, or `--evidence high_only`, passes only
-enriched positive markers and unmeasured markers to the name model and rules
-(matching the `high_only` arm of `annotuneagent.ablate`). The default is
-`"full"`.
+`TaskEndpoint(evidence="high_neg")` (default, matching the v15 name GGUF)
+passes enriched positive markers, unmeasured markers, and negative markers to
+the name model and rules, omitting low-detection (`low_pos`) and absent
+(`absent_pos`) distractors. `--evidence high_only` also omits negative markers;
+`--evidence full` restores the legacy v11 prompt schema.
 
 When the local name model abstains, an optional stronger OpenAI-compatible LLM
 can adjudicate only those abstained clusters via

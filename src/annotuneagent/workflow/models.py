@@ -94,7 +94,7 @@ class TaskEndpoint:
     abstain_threshold: float | None = DEFAULT_ABSTAIN_THRESHOLD
     abstain_policy: str = "blank"
     absent_policy: str = "ignore"
-    evidence: str = "full"
+    evidence: str = "high_neg"
     use_low_pos: bool = True
 
     def __post_init__(self) -> None:

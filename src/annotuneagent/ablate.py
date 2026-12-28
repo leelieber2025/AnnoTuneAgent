@@ -177,6 +177,7 @@ def compare_evidence(
             abstain_threshold=threshold,
             abstain_policy=models.name.abstain_policy,
             absent_policy="block" if arm.block else "ignore",
+            evidence="full",
             use_low_pos=LOW in arm.keep,
         )
         part = adata.copy()

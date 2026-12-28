@@ -152,10 +152,21 @@ def test_the_full_arm_matches_an_ordinary_run():
     models = ata.ModelChain(name=ata.TaskEndpoint(ask=_answer))
     report = ata.run(_data(), "leiden", species="human", models=models, subcluster=False)
     result = ablate.compare_evidence(
-        _data(), "leiden", "author", models=models, species="human", arms=["full"], subcluster=False
+        _data(),
+        "leiden",
+        "author",
+        models=models,
+        species="human",
+        arms=["high_neg", "full"],
+        subcluster=False,
     )
     plain = {row["cluster"]: row["label"] for row in report["clusters"]}
-    assert {row["cluster"]: row["full"] for row in result["clusters"]} == plain
+    assert {row["cluster"]: row["high_neg"] for row in result["clusters"]} == plain
+    full_models = ata.ModelChain(name=ata.TaskEndpoint(ask=_answer, evidence="full"))
+    full_report = ata.run(_data(), "leiden", species="human", models=full_models, subcluster=False)
+    assert {row["cluster"]: row["label"] for row in full_report["clusters"]} == {
+        row["cluster"]: row["full"] for row in result["clusters"]
+    }
 
 
 def test_the_difference_is_paired_and_resampled_by_dataset():
