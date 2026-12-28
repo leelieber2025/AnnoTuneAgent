@@ -46,11 +46,17 @@ If you select an optional method and its package is missing, `prepare` raises
 The GGUF weights are not in the Python package. Download them from the
 Hugging Face Hub:
 [lieberlee/annotune-qwen3.5-4b-gguf](https://huggingface.co/lieberlee/annotune-qwen3.5-4b-gguf).
-{doc}`tutorials/load_model` shows the download. Local models also need
+{doc}`tutorials/load_model` shows the download and SHA-256 checksum for the
+current v15 default (`evidence="high_neg"`). Local models also need
 `pip install 'annotuneagent[models]'`. Pass
 `Qwen3.5-4B-annotune.Q6_K.gguf` as `TaskEndpoint(base=...)`. If the server
 was started with `--api-key`, set `ANNOTUNE_API_KEY` to the same value. It
 is sent as a bearer token.
+
+Optional fallback adjudication for abstained clusters
+(`ModelChain(escalate=...)` / `--escalate-url` / `--escalate-model`) uses
+Python's standard library HTTP client with no extra dependencies, and reads
+`ANNOTUNE_ESCALATE_API_KEY` only.
 
 The package includes the Qwen tokenizer files, the Cell Ontology snapshot, and
 the reviewed name map. The tokenizer files come from `Qwen/Qwen3.5-4B`

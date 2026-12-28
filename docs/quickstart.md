@@ -90,10 +90,24 @@ token.
 ```python
 model = "/path/to/Qwen3.5-4B-annotune.Q6_K.gguf"
 models = ata.ModelChain(
-    name=ata.TaskEndpoint(base=model, maxlen=3072, server="http://127.0.0.1:8080"),
+    name=ata.TaskEndpoint(
+        base=model,
+        maxlen=3072,
+        server="http://127.0.0.1:8080",
+        evidence="high_neg",  # default, matched to the v15 GGUF
+    ),
+    # Optional: adjudicate abstained clusters with an external LLM.
+    # Omit `escalate` (or leave ANNOTUNE_ESCALATE_API_KEY unset) to stay purely local.
+    # escalate=ata.TaskEndpoint(url="https://api.x.ai/v1", model="grok-4.6"),
 )
 report = ata.run(adata, "leiden", species="human", models=models)
 ```
+
+When the local model abstains, `abstain_policy="parent"` backs off to the
+lowest common dictionary parent when the check rule agrees, or `escalate=...`
+asks an external OpenAI-compatible LLM (authenticated via
+`ANNOTUNE_ESCALATE_API_KEY` only; `OPENAI_API_KEY` is never sent). See
+{doc}`naming_rules` for details.
 
 ## Prepare
 
@@ -179,7 +193,11 @@ retain `solo_score`, `solo_prediction` and `is_doublet`.
 
 The CLI exposes the same choices through `--batch-correction scvi`,
 `--doublet-method solo`, `--doublet-chip 10k|20k`, `--scvi-model-dir PATH`,
-and `--solo-expected-rates rates.json`. The JSON file maps every sample name to
+and `--solo-expected-rates rates.json`. For the name model, pass `--base PATH`
+(with `--evidence high_neg|high_only|full`, default `high_neg`, and
+`--abstain-policy blank|agree|marker|parent`, default `blank`), and optionally
+`--escalate-url URL --escalate-model MODEL` (authenticated via
+`ANNOTUNE_ESCALATE_API_KEY`). The JSON file maps every sample name to
 its rate:
 
 ```json
