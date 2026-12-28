@@ -218,7 +218,10 @@ def test_a_blank_title_keeps_the_proposal_the_threshold_dropped(monkeypatch):
     report = _run(_data(), fetch, monkeypatch)
     row = _by_id(report)["fibroblast"]
     assert row["label"] is None
-    assert "model proposed fibroblast, margin 0.30 below 0.5" in row["hint"]
+    assert (
+        f"model proposed fibroblast, margin 0.30 below {decide.DEFAULT_ABSTAIN_THRESHOLD:g}"
+        in row["hint"]
+    )
     assert "marker score: fibroblast 3.00" in row["hint"]
     assert report["model_summary"]["below_threshold"] == 3
 

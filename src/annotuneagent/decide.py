@@ -733,7 +733,7 @@ def apply_abstain_threshold(
     return decision if margin is None else replace(decision, margin=margin)
 
 
-DEFAULT_ABSTAIN_THRESHOLD = 0.5
+DEFAULT_ABSTAIN_THRESHOLD = 0.75
 
 
 def fetch_name(
