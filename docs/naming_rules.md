@@ -102,9 +102,10 @@ recorded as a note rather than a hard block.
   in the majority of the cluster. The same is true when the name model and
   the marker score already agree.
   The hint lists the enriched genes that are not in those panels. A
-  check-accepted fibroblast, smooth muscle cell, macrophage, or monocyte
-  yields to a program-specific descendant. Any check-accepted name yields
-  to a program-specific marker on another lineage when its own program is off.
+  check-accepted parent title yields to a clear, check-clean marker descendant
+  (unless both CD4 and CD8 arms are supported on a T cell cluster). Any
+  check-accepted name yields to a program-specific marker on another lineage
+  when its own program is off.
 - `mixed_programs`: a cluster under 40 cells shows two programs. It stays
   unnamed. The hint lists the programs.
 - `near_clear_cluster`: a cluster with an unclear name can inherit a clear
