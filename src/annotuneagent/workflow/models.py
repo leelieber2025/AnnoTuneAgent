@@ -398,7 +398,7 @@ def _escalate_chat_url(url: str) -> str:
     clean = url.rstrip("/")
     if clean.endswith("/chat/completions"):
         return clean
-    if clean.endswith("/v1"):
+    if clean.endswith(("/v1", "/openai")):
         return clean + "/chat/completions"
     return clean + "/v1/chat/completions"
 
@@ -425,19 +425,19 @@ def _fetch_escalate(
     )
     user_msg = json.dumps({"allowed_names": allowed, "evidence": payload}, ensure_ascii=False)
     model_name = (endpoint.model or "").strip().lower()
+    is_o_series = model_name.startswith(("o1", "o3", "o4"))
     tok_key = (
-        "max_completion_tokens"
-        if model_name.startswith(("gpt-5", "o1", "o3", "o4"))
-        else "max_tokens"
+        "max_completion_tokens" if (is_o_series or model_name.startswith("gpt-5")) else "max_tokens"
     )
     body: dict[str, Any] = {
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user_msg},
         ],
-        "temperature": 0.0,
         tok_key: endpoint.maxlen or 1024,
     }
+    if not is_o_series:
+        body["temperature"] = 0.0
     if endpoint.model:
         body["model"] = endpoint.model
     headers = {"Content-Type": "application/json"}

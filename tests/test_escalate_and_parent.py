@@ -195,6 +195,18 @@ def test_fetch_escalate_openai_compatible_and_cli_wiring(monkeypatch):
     _fetch_escalate(ep_gpt5, {"top_genes": []}, ["B cell", "T cell"])
     assert seen_req["body"]["max_completion_tokens"] == 512
     assert "max_tokens" not in seen_req["body"]
+    assert seen_req["body"]["temperature"] == 0.0
+
+    ep_o3 = ata.TaskEndpoint(
+        url="https://generativelanguage.googleapis.com/v1beta/openai", model="o3-mini", maxlen=512
+    )
+    _fetch_escalate(ep_o3, {"top_genes": []}, ["B cell", "T cell"])
+    assert (
+        seen_req["url"]
+        == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    )
+    assert seen_req["body"]["max_completion_tokens"] == 512
+    assert "temperature" not in seen_req["body"]
 
     parser = _parser()
     args = SimpleNamespace(
