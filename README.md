@@ -25,15 +25,15 @@ the check result, and the reason.
 
 ## What is fine-tuned
 
-The current name model is one Q6_K GGUF,
-`Qwen3.5-4B-annotune.Q6_K.gguf` (v15, matched to `evidence="high_neg"` by
-default). It is loaded with `-m` and no LoRA. If that server was started with
-`--api-key`, set `ANNOTUNE_API_KEY`. The same value is sent as a bearer token.
-For clusters where the local model abstains, you can optionally configure a
-fallback OpenAI-compatible LLM (`ModelChain(escalate=...)` or
-`--escalate-url` / `--escalate-model`, authenticated via
-`ANNOTUNE_ESCALATE_API_KEY` only) or hierarchical parent backoff
-(`abstain_policy="parent"`). Without `escalate`, everything runs locally and
+The current name model is one Q6_K GGUF, `Qwen3.5-4B-annotune.Q6_K.gguf`.
+It is loaded with `-m` and no LoRA, using `evidence="high_neg"` by default.
+If the server was started with `--api-key`, set `ANNOTUNE_API_KEY`; the
+same value is sent as a bearer token.
+
+Abstained clusters stay blank by default. You can instead back off to a
+shared dictionary parent (`abstain_policy="parent"`) or send only abstained
+clusters to an OpenAI-compatible API (`ModelChain(escalate=...)` with
+`ANNOTUNE_ESCALATE_API_KEY`). Without `escalate`, inference is local and
 no cluster data leaves the machine.
 
 | Step | What it does | Input | Output |
@@ -177,10 +177,8 @@ annotuneagent \
 
 `--base` with the merged GGUF runs the name model on one local server and
 requires `--output-h5ad`. The check rule then reads the marker measurements.
-Use `--evidence high_neg|high_only|full` (default `high_neg`),
-`--abstain-policy blank|agree|marker|parent` (default `blank`), and optionally
-`--escalate-url` / `--escalate-model` (with `ANNOTUNE_ESCALATE_API_KEY`) to
-adjudicate abstained clusters with an external OpenAI-compatible LLM.
+Optional flags: `--evidence`, `--abstain-policy`, `--escalate-url`, and
+`--escalate-model` (authenticated with `ANNOTUNE_ESCALATE_API_KEY`).
 The weights are on the Hugging
 Face Hub: [lieberlee/annotune-qwen3.5-4b-gguf](https://huggingface.co/lieberlee/annotune-qwen3.5-4b-gguf).
 The tokenizer loader comes from `annotuneagent[models]`. See

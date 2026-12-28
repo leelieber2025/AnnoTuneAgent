@@ -66,24 +66,19 @@ positive markers are absent.
 `python -m annotuneagent.ablate` takes the same manifest as
 `annotuneagent.abstain` and compares the evidence classes, including this rule.
 
-## Evidence profiles and fallback LLM (`escalate`)
+## Evidence profiles and `escalate`
 
-`TaskEndpoint(evidence="high_neg")` (default, matching the v15 name GGUF)
-passes enriched positive markers, unmeasured markers, and negative markers to
-the name model and rules, omitting low-detection (`low_pos`) and absent
-(`absent_pos`) distractors. `--evidence high_only` also omits negative markers;
-`--evidence full` restores the legacy v11 prompt schema.
+`TaskEndpoint(evidence="high_neg")` is the default. It sends enriched
+positive, unmeasured, and negative markers to the name model, and omits
+`low_pos` and `absent_pos`. `--evidence high_only` also omits negative
+markers; `--evidence full` keeps all evidence classes.
 
-When the local name model abstains, an optional stronger OpenAI-compatible LLM
-can adjudicate only those abstained clusters via
-`ModelChain(name=..., escalate=TaskEndpoint(url=..., model=...))` or
-`--escalate-url` / `--escalate-model`. Authentication reads
-`ANNOTUNE_ESCALATE_API_KEY` only (it never forwards `OPENAI_API_KEY`). The
-fallback model is prompted to pick the most specific well-supported dictionary
-name (falling back to a coarser parent only when sibling subtypes cannot be
-separated), and its proposal still passes dictionary membership and `check_proposal` guardrails.
-For `pericyte`, `DCN` / `Dcn` acts as an advisory negative (surfaced in notes
-without a hard veto).
+When the local model abstains, `ModelChain(escalate=TaskEndpoint(url=..., model=...))`
+or `--escalate-url` / `--escalate-model` sends only those clusters to an
+OpenAI-compatible endpoint. Authentication reads `ANNOTUNE_ESCALATE_API_KEY`
+only and never forwards `OPENAI_API_KEY`. The reply must still name a
+dictionary entry and pass the check rule. For `pericyte`, `DCN` / `Dcn` is
+recorded as a note rather than a hard block.
 
 ## Reasons
 

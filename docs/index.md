@@ -16,14 +16,12 @@ name-model result. The check rule then keeps that name, replaces it, or drops
 it. The marker score can still name the cluster when the check drops the
 proposal. A cluster can stay unnamed. Clusters with the same title are merged.
 
-The name model is one merged Q6_K GGUF, `Qwen3.5-4B-annotune.Q6_K.gguf` (v15,
-paired with `evidence="high_neg"` by default).
-It runs locally and copies
-a name from the marker dictionary hits (`dictionary_hits`), or replies
-`escalate` to abstain. When it abstains, `abstain_policy="parent"` can back
-off to the common dictionary parent, or an optional external OpenAI-compatible
-LLM (`ModelChain(escalate=...)`, authenticated via `ANNOTUNE_ESCALATE_API_KEY`
-only) can adjudicate only the abstained clusters. The check is a
+The name model is one merged Q6_K GGUF, `Qwen3.5-4B-annotune.Q6_K.gguf`.
+It runs locally with `evidence="high_neg"` and copies a name from
+`dictionary_hits`, or replies `escalate`. Abstained clusters stay blank by
+default; `abstain_policy="parent"` backs off to a shared parent, and
+`ModelChain(escalate=...)` sends only abstained clusters to an
+OpenAI-compatible endpoint (`ANNOTUNE_ESCALATE_API_KEY`). The check is a
 fixed rule. A positive marker supports a type when its log fold change is above
 0.5 and it is detected in at least 25% of the cluster. A negative marker
 blocks a type when it is that common, its log fold change is at least 1, and
