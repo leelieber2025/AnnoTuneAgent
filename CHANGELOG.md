@@ -2,6 +2,30 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.2.8] - 2026-12-28
+
+### Added
+
+- Refine a check-accepted parent title to the marker score's clear, check-clean
+  descendant when both agree on the same lineage (preserving `T cell` when both
+  CD4 and CD8 arms are supported).
+
+### Changed
+
+- Updated the `escalate` prompt so external models abstain on cross-lineage
+  mixtures, low-quality/ribosomal clusters, or unsupported clusters rather than
+  forcing a guess.
+- Tightened wording in `README.md`, documentation guides, tutorials, and code
+  comments.
+
+### Fixed
+
+- Use `max_completion_tokens` for OpenAI `gpt-5*` / `o1` / `o3` / `o4` models
+  (omitting `temperature` on `o1`/`o3`/`o4`) and accept `/openai` base URLs
+  (such as Google Gemini's OpenAI-compatible endpoint) in `escalate`.
+- Report effective `use_low_pos` (`False` under `high_neg` / `high_only`) in
+  `report["provenance"]["model"]`.
+
 ## [0.2.7] - 2026-12-27
 
 ### Added
