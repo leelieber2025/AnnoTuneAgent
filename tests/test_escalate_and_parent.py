@@ -191,6 +191,11 @@ def test_fetch_escalate_openai_compatible_and_cli_wiring(monkeypatch):
     _fetch_escalate(ep_custom, {"top_genes": []}, ["B cell", "T cell"])
     assert seen_req["body"]["max_tokens"] == 2048
 
+    ep_gpt5 = ata.TaskEndpoint(url="https://api.openai.com/v1", model="gpt-5.2", maxlen=512)
+    _fetch_escalate(ep_gpt5, {"top_genes": []}, ["B cell", "T cell"])
+    assert seen_req["body"]["max_completion_tokens"] == 512
+    assert "max_tokens" not in seen_req["body"]
+
     parser = _parser()
     args = SimpleNamespace(
         name_url="http://127.0.0.1:8080",

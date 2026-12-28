@@ -424,13 +424,19 @@ def _fetch_escalate(
         '{"action": "escalate"} ONLY if no cell type in allowed_names is plausible at all.'
     )
     user_msg = json.dumps({"allowed_names": allowed, "evidence": payload}, ensure_ascii=False)
+    model_name = (endpoint.model or "").strip().lower()
+    tok_key = (
+        "max_completion_tokens"
+        if model_name.startswith(("gpt-5", "o1", "o3", "o4"))
+        else "max_tokens"
+    )
     body: dict[str, Any] = {
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user_msg},
         ],
         "temperature": 0.0,
-        "max_tokens": endpoint.maxlen or 1024,
+        tok_key: endpoint.maxlen or 1024,
     }
     if endpoint.model:
         body["model"] = endpoint.model
