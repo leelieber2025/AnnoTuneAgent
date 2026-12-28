@@ -336,6 +336,21 @@ def _choose_label(
                 )
                 if specific:
                     return specific, [], close
+                refined = _refine_parent_to_clean_marker(
+                    chosen,
+                    marker_name,
+                    check,
+                    close,
+                    spoken,
+                    ranking,
+                    margin,
+                    min_margin,
+                    species,
+                    dag,
+                    label_map,
+                )
+                if refined:
+                    return refined, [], close
                 off = _marker_when_agreed_program_is_off(
                     chosen, marker_name, ranking, species, dag, label_map
                 )
@@ -358,6 +373,21 @@ def _choose_label(
                 )
                 if specific:
                     return specific, [], close
+                refined = _refine_parent_to_clean_marker(
+                    chosen,
+                    marker_name,
+                    check,
+                    close,
+                    spoken,
+                    ranking,
+                    margin,
+                    min_margin,
+                    species,
+                    dag,
+                    label_map,
+                )
+                if refined:
+                    return refined, [], close
                 off = _marker_when_agreed_program_is_off(
                     chosen, marker_name, ranking, species, dag, label_map
                 )
@@ -475,6 +505,38 @@ def _marker_past_broad_type(label, marker, ranking, species, dag, label_map) -> 
     if _is_descendant(str(marker), str(label), species, dag, label_map):
         return str(marker)
     return None
+
+
+def _refine_parent_to_clean_marker(
+    label,
+    marker,
+    check: dict[str, object],
+    close: bool,
+    spoken: dict[str, str | None],
+    ranking: list[dict] | None,
+    margin: float | None,
+    min_margin: float,
+    species: str | None,
+    dag,
+    label_map,
+) -> str | None:
+    """Refine a check-accepted parent title to the clear, check-clean marker descendant."""
+    if close or not label or not marker or str(marker) == str(label):
+        return None
+    also_clean = check.get("also_clean")
+    clean_names = {str(n) for n in also_clean} if isinstance(also_clean, (list, tuple)) else set()
+    if str(marker) not in clean_names:
+        return None
+    if not _is_descendant(str(marker), str(label), species, dag, label_map):
+        return None
+    if (
+        _t_cell_if_both_arms(
+            str(marker), spoken, ranking, margin, min_margin, species, dag, label_map
+        )
+        == "T cell"
+    ):
+        return None
+    return str(marker)
 
 
 def _marker_when_agreed_program_is_off(

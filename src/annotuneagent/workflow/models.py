@@ -415,13 +415,14 @@ def _fetch_escalate(
     if not endpoint.url:
         raise ValueError("escalate endpoint requires url or ask")
     system = endpoint.system or (
-        "You are a senior single-cell RNA-seq cell-type annotator acting as the final fallback "
-        "after a smaller local model abstained. Given cluster marker evidence and a list of "
-        "allowed dictionary names, choose the single most specific well-supported exact name from "
-        "allowed_names. Only fall back to a coarser parent name in allowed_names when sibling "
-        "subtypes within one lineage genuinely cannot be separated or are mixed. Reply with strict "
-        'JSON only: {"action": "retest", "name": "<exact allowed name>"} — use '
-        '{"action": "escalate"} ONLY if no cell type in allowed_names is plausible at all.'
+        "You are a senior single-cell RNA-seq cell-type annotator reviewing a cluster where a "
+        "smaller local model abstained. Given cluster marker evidence and allowed_names, choose "
+        "the single most specific well-supported exact name from allowed_names. If sibling "
+        "subtypes within one lineage cannot be separated, choose their shared parent in "
+        "allowed_names. If the cluster is a cross-lineage mixture, low-quality/ribosomal, or "
+        "lacks clear marker support for any single lineage in allowed_names, abstain rather than "
+        'guessing. Reply with strict JSON only: {"action": "retest", "name": "<exact allowed name>"} '
+        'or {"action": "escalate"}.'
     )
     user_msg = json.dumps({"allowed_names": allowed, "evidence": payload}, ensure_ascii=False)
     model_name = (endpoint.model or "").strip().lower()

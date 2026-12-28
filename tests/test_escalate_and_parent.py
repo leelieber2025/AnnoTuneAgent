@@ -270,6 +270,64 @@ def test_pericyte_dcn_is_advisory_not_severe():
     assert checked["severe_negative"] is False
 
 
+def test_parent_model_title_refines_to_clean_marker_descendant():
+    from annotuneagent.workflow.rules import _refine_parent_to_clean_marker
+
+    spoken = {"marker": "CD14-positive monocyte", "name": "monocyte"}
+    check = {"action": "agree", "name": "monocyte", "also_clean": ["CD14-positive monocyte"]}
+    # Clear margin + check-clean descendant -> refines to child
+    assert (
+        _refine_parent_to_clean_marker(
+            "monocyte",
+            "CD14-positive monocyte",
+            check,
+            False,
+            spoken,
+            None,
+            1.2,
+            0.35,
+            "human",
+            None,
+            None,
+        )
+        == "CD14-positive monocyte"
+    )
+    # Close margin -> keeps parent
+    assert (
+        _refine_parent_to_clean_marker(
+            "monocyte",
+            "CD14-positive monocyte",
+            check,
+            True,
+            spoken,
+            None,
+            0.1,
+            0.35,
+            "human",
+            None,
+            None,
+        )
+        is None
+    )
+    # Not in also_clean -> keeps parent
+    assert (
+        _refine_parent_to_clean_marker(
+            "monocyte",
+            "CD14-positive monocyte",
+            {"action": "agree", "name": "monocyte", "also_clean": []},
+            False,
+            spoken,
+            None,
+            1.2,
+            0.35,
+            "human",
+            None,
+            None,
+        )
+        is None
+    )
+
+
 def test_evidence_high_only_matches_ablate_high_only():
     from annotuneagent import ablate
 
