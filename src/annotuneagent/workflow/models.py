@@ -409,7 +409,7 @@ def _fetch_escalate(
     allowed: list[str],
     timeout: float = 180.0,
 ) -> Decision:
-    """Ask an optional stronger OpenAI-compatible LLM to adjudicate an abstained cluster."""
+    """Ask an optional OpenAI-compatible model to name an abstained cluster."""
     if endpoint.ask is not None:
         return endpoint.ask(payload)
     if not endpoint.url:

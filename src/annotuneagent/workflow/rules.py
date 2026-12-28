@@ -231,7 +231,7 @@ def settle_cluster(
             or (check.get("reason") == "conflict" and check.get("severe_negative") is False)
         )
     ):
-        # Preserve a v10.1 model call that has verified marker support (incl. low_pos)
+        # Keep a model call that has verified marker support.
         # even when sparse/snRNA detection falls below the 50% majority panel cut.
         settled["check_name"] = str(name)
     if marker:
@@ -273,7 +273,7 @@ def _choose_label(
         reason = str(check.get("reason") or "")
         prop_support = int(check.get("proposal_support") or 0)  # type: ignore[call-overload]
 
-        # When the v10 model explicitly abstained (not a transport/parse failure),
+        # When the name model abstained (not a transport or parse failure),
         # respect the abstention instead of letting rules force a fallback label,
         # unless ranking shows one unique program-specific specialized type while
         # all other clean candidates are non-specific broad types (e.g. osteoblast
@@ -289,10 +289,10 @@ def _choose_label(
                 return None, [], close
             spoken = {"marker": marker_name, "name": None}
         else:
-            # Hard guardrail: a severe blocking negative marker (pct_in >= 0.50 & logfc >= 2.0)
-            # or a negative conflict with <2 positive markers vetoes the proposal.
-            # When v10.1 already saw a moderate negative marker and still proposed a type with
-            # >=2 positive markers, trust the model and surface the negative marker as a note.
+            # A severe blocking negative marker (pct_in >= 0.50 & logfc >= 2.0)
+            # or a negative conflict with <2 positive markers drops the proposal.
+            # When the model saw a moderate negative marker and still proposed a type with
+            # >=2 positive markers, keep the model name and record the negative marker as a note.
             # "absent" (absent_policy="block") is settled like a severe negative.
             if reason in {"conflict", "absent"}:
                 severe_neg = check.get("severe_negative", True)
@@ -357,7 +357,7 @@ def _choose_label(
                 return off or chosen, [], close
 
             # Partial marker support (e.g. snRNA / single-marker dropout, no negative block):
-            # trust the v10 model when mapped, and surface any alternative clean candidate.
+            # keep the model name when mapped, and record any alternative clean candidate.
             if prop_support >= 1 and (ontology_names is None or model_name in ontology_names):
                 other_notes: list[str] = []
                 if action == "replace" and check.get("name") and str(check["name"]) != model_name:

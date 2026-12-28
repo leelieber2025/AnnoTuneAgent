@@ -350,7 +350,7 @@ def _parser() -> argparse.ArgumentParser:
         help=(
             "evidence classes passed to the name model and rules: high_neg (default; enriched "
             "positive, unmeasured, and negative markers), high_only (without negative markers), "
-            "or full (legacy v11 schema including low_pos and absent_pos)"
+            "or full (all evidence classes including low_pos and absent_pos)"
         ),
     )
     parser.add_argument(

@@ -352,7 +352,7 @@ def ranked_payload(
     donor: str | None = None,
     cluster: str | None = None,
 ) -> dict[str, object]:
-    """v10 name-model user payload from Wilcoxon-ordered genes and detection rates."""
+    """Build the name-model user payload from Wilcoxon-ordered genes and detection rates."""
     del stage, previous, source
     by_gene = dict(order) if all_logfc is None else dict(all_logfc)
     pct_map = dict(pct)
@@ -536,7 +536,7 @@ def cluster_payload(
     donor: str | None = None,
     tables: dict[str, list[tuple[str, float]]] | None = None,
 ) -> dict[str, object]:
-    """v10 user message: top genes with pct_in/pct_out plus dictionary hits with absent_pos."""
+    """Build the user message: top genes with pct_in/pct_out and dictionary hits."""
     if tables is None:
         tables = wilcoxon_order(adata, cluster_key)
     key = str(cluster)
@@ -607,7 +607,7 @@ def detection_fractions(frame, cluster: str, names: list[str]) -> np.ndarray:
 
 
 def user_text(task: str, payload: dict | str) -> str:
-    """Serialize one user message as compact JSON matching v10 training."""
+    """Serialize one user message as compact JSON."""
     del task
     if isinstance(payload, str):
         return payload
@@ -875,7 +875,7 @@ def check_proposal(
         n_low = int(support["n_positive_low_specific"]) if use_low_pos else 0
         # Strict clean agreement still requires >=2 regular positive markers (so 88/12
         # mixed clusters are not blocked from subclustering), while proposal_support
-        # includes low_pos so v10.1 calls on sparse/low-detection markers are kept.
+        # includes low_pos so calls on sparse/low-detection markers are kept.
         supported = n_sup >= 2
         blocked = bool(support["blocked_by_negative"])
         neg_genes = list(support["negative_genes"])
@@ -953,7 +953,7 @@ def check_proposal(
 
 
 def trial_support(positive: list[dict], negative: list[str], measurements: dict[str, dict]) -> dict:
-    """Detection-aware support for marker measurements (aligned with v10.1 pos_hit & low_pos)."""
+    """Detection-aware support for marker measurements."""
     detected = [
         row
         for row in positive
