@@ -2,6 +2,31 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.2.9] - 2026-12-30
+
+### Added
+
+- Pan-epithelial lineage entries (`epithelial cell`, `CL:0000066`) for human
+  and mouse in `markers.tsv` and `ontology_map.jsonl` to cover general and
+  tumor-associated epithelial populations when organ-specific subtype markers
+  are absent.
+- Two-pass dataset-level context in `workflow.models`: Pass 1 collects
+  high-confidence named clusters as sample anchors; Pass 2 resolves abstained
+  clusters against anchored neighbor peers (`pericyte`/`smooth muscle cell`,
+  `club cell`/`ciliated cell`, `B cell`/`plasma cell`, `basophil`/`mast cell`)
+  when check-clean, and injects `dataset_context` (`anchored_clusters`) into
+  optional `escalate` LLM calls.
+
+### Changed
+
+- Demoted advisory negative markers (`pericyte` `DCN` / `Dcn`) from `neg_high`
+  to `neg_low` in `ranked_payload` so they no longer trigger unnecessary local
+  model abstention while preserving advisory notes in `check_proposal`.
+- Allowed `abstain_policy="agree"`, `"marker"`, and `"parent"` to recover
+  low-margin proposals matching the top marker candidate whenever
+  `check_proposal` agrees, even if the marker score margin is below
+  `min_margin`.
+
 ## [0.2.8] - 2026-12-28
 
 ### Added

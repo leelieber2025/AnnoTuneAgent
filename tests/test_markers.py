@@ -71,7 +71,7 @@ def test_scoring_table_drops_conflicts():
     by = {(e.species, e.cell_type): e for e in entries}
     assert ("human", "NKT cell") not in by
     assert ("human", "dendritic cell") not in by
-    assert ("human", "epithelial cell") not in by
+    assert ("human", "epithelial cell") in by
     memory = by[("human", "memory CD4 T cell")]
     assert "CCR7" not in memory.negative
     assert "SLC4A10" in memory.negative

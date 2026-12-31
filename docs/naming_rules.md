@@ -31,7 +31,7 @@ changes that:
 | Policy | What it writes after an abstention |
 |---|---|
 | `"blank"` (default) | Nothing |
-| `"agree"` | The name the model proposed below the threshold, when the marker score labeled the cluster with the same name and the check rule agrees |
+| `"agree"` | The name the model proposed below the threshold, when it matches the top marker candidate and the check rule agrees |
 | `"marker"` | The same, and a specific marker label the check rule agrees with when the model proposed nothing |
 | `"parent"` | Like `"agree"`, and when the low-margin proposal and the top marker candidate differ, backs off to their lowest common dictionary parent if the check rule agrees with it |
 
@@ -73,12 +73,19 @@ positive, unmeasured, and negative markers to the name model, and omits
 `low_pos` and `absent_pos`. `--evidence high_only` also omits negative
 markers; `--evidence full` keeps all evidence classes.
 
-When the local model abstains, `ModelChain(escalate=TaskEndpoint(url=..., model=...))`
-or `--escalate-url` / `--escalate-model` sends only those clusters to an
-OpenAI-compatible endpoint. Authentication reads `ANNOTUNE_ESCALATE_API_KEY`
-only and never forwards `OPENAI_API_KEY`. The reply must still name a
-dictionary entry and pass the check rule. For `pericyte`, `DCN` / `Dcn` is
-recorded as a note rather than a hard block.
+When the local model abstains, `run()` uses a two-pass dataset-level context:
+Pass 1 collects high-confidence named clusters as sample anchors; Pass 2 first
+checks closely related neighbor pairs (`pericyte`/`smooth muscle cell`,
+`club cell`/`ciliated cell`, `B cell`/`plasma cell`, `basophil`/`mast cell`)
+against anchored peers when the candidate passes the check rule, and then (if
+configured) `ModelChain(escalate=TaskEndpoint(url=..., model=...))` or
+`--escalate-url` / `--escalate-model` sends remaining abstained clusters—along
+with `dataset_context` (`anchored_clusters`)—to an OpenAI-compatible endpoint.
+Authentication reads `ANNOTUNE_ESCALATE_API_KEY` only and never forwards
+`OPENAI_API_KEY`. The reply must still name a dictionary entry and pass the
+check rule. For `pericyte`, `DCN` / `Dcn` is demoted from `neg_high` to
+`neg_low` in the model payload and recorded as an advisory note rather than a
+hard block in the check rule.
 
 ## Reasons
 

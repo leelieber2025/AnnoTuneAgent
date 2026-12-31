@@ -403,14 +403,56 @@ def _escalate_chat_url(url: str) -> str:
     return clean + "/v1/chat/completions"
 
 
+_NEIGHBOR_DISAMBIGUATION_PAIRS: tuple[tuple[str, str], ...] = (
+    ("pericyte", "smooth muscle cell"),
+    ("club cell", "ciliated cell"),
+    ("B cell", "plasma cell"),
+    ("basophil", "mast cell"),
+)
+
+
+def _anchor_neighbor_disambiguate(
+    anchor_labels: set[str],
+    decision: Decision | None,
+    ranking: list[dict[str, Any]],
+    hypotheses: list[Hypothesis],
+    measurements: dict[str, dict] | None,
+    **rule: Any,
+) -> tuple[str, str] | None:
+    """Resolve an abstained cluster against a closely related anchored peer in the same sample."""
+    if not anchor_labels or measurements is None:
+        return None
+    open_top = [
+        str(row["name"]) for row in ranking if row.get("eligible") is not False and row.get("name")
+    ][:2]
+    candidates: list[str] = []
+    dropped = None if decision is None else decision.dropped
+    if dropped:
+        candidates.append(dropped)
+    for name in open_top:
+        if name not in candidates:
+            candidates.append(name)
+    for cand in candidates:
+        for left, right in _NEIGHBOR_DISAMBIGUATION_PAIRS:
+            peer = right if cand == left else left if cand == right else None
+            if peer is None or peer not in anchor_labels or cand in anchor_labels:
+                continue
+            if check_proposal(cand, hypotheses, measurements, **rule)["action"] == "agree":
+                return cand, peer
+    return None
+
+
 def _fetch_escalate(
     endpoint: TaskEndpoint,
     payload: dict[str, Any],
     allowed: list[str],
     timeout: float = 180.0,
+    dataset_context: dict[str, Any] | None = None,
 ) -> Decision:
     """Ask an optional OpenAI-compatible model to name an abstained cluster."""
     if endpoint.ask is not None:
+        if dataset_context:
+            return endpoint.ask({**payload, "dataset_context": dataset_context})
         return endpoint.ask(payload)
     if not endpoint.url:
         raise ValueError("escalate endpoint requires url or ask")
@@ -419,12 +461,16 @@ def _fetch_escalate(
         "smaller local model abstained. Given cluster marker evidence and allowed_names, choose "
         "the single most specific well-supported exact name from allowed_names. If sibling "
         "subtypes within one lineage cannot be separated, choose their shared parent in "
-        "allowed_names. If the cluster is a cross-lineage mixture, low-quality/ribosomal, or "
-        "lacks clear marker support for any single lineage in allowed_names, abstain rather than "
-        'guessing. Reply with strict JSON only: {"action": "retest", "name": "<exact allowed name>"} '
-        'or {"action": "escalate"}.'
+        "allowed_names. When dataset_context is provided, use the already-anchored clusters in "
+        "the same sample to disambiguate closely related subtypes. If the cluster is a "
+        "cross-lineage mixture, low-quality/ribosomal, or lacks clear marker support for any "
+        "single lineage in allowed_names, abstain rather than guessing. Reply with strict JSON "
+        'only: {"action": "retest", "name": "<exact allowed name>"} or {"action": "escalate"}.'
     )
-    user_msg = json.dumps({"allowed_names": allowed, "evidence": payload}, ensure_ascii=False)
+    user_payload: dict[str, Any] = {"allowed_names": allowed, "evidence": payload}
+    if dataset_context:
+        user_payload["dataset_context"] = dataset_context
+    user_msg = json.dumps(user_payload, ensure_ascii=False)
     model_name = (endpoint.model or "").strip().lower()
     is_o_series = model_name.startswith(("o1", "o3", "o4"))
     tok_key = (
@@ -634,53 +680,21 @@ def _run_models(
         ):
             base_measurements[cluster] = measured
 
-    for index, cluster, payload in selected:
+    # Pass 1: run local name model and preliminary settlement across all clusters
+    # so high-confidence anchored clusters can provide dataset-level context in Pass 2.
+    pass1_states: list[dict[str, Any]] = []
+    anchors: list[dict[str, Any]] = []
+
+    def _evaluate_cluster_name(
+        index: int,
+        cluster: str,
+        name: str | None,
+        name_error: str | None,
+        decision: Decision | None,
+        rounds: list[dict[str, object]],
+        measurements: dict[str, dict[str, float | str]] | None,
+    ) -> dict[str, Any]:
         record = records[index]
-        logger.info("run  models  cluster %s ...", cluster)
-        model_started = time.perf_counter()
-        rounds: list[dict[str, object]] = []
-        if index in invoked:
-            decision, name_error = invoked[index]
-        else:
-            decision, name_error = _ask_model(models.name, payload, _wf().fetch_name, calls)
-        name: str | None = None
-        if name_error is not None:
-            record["model_error"] = name_error
-            rounds.append({"step": "name", "status": "failed", "error": name_error})
-        else:
-            name = decision.names[0] if decision is not None and decision.names else None
-            rounds.append(
-                {
-                    "step": "name",
-                    "action": None if decision is None else decision.action,
-                    "names": [] if decision is None else list(decision.names),
-                }
-            )
-            if decision is not None and decision.margin is not None:
-                rounds[-1]["margin"] = round(float(decision.margin), 4)
-            if decision is not None and decision.dropped is not None:
-                rounds[-1]["dropped"] = decision.dropped
-                rounds[-1]["threshold"] = models.name.abstain_threshold
-        if name is None and name_error is None and models.escalate is not None:
-            allowed_list = sorted(known_names)
-            try:
-                esc_decision = _fetch_escalate(models.escalate, payload, allowed_list)
-            except Exception as exc:
-                rounds.append({"step": "escalate", "status": "failed", "error": short_error(exc)})
-            else:
-                esc_name = esc_decision.names[0] if esc_decision.names else None
-                if esc_name is not None and esc_name not in known_names:
-                    esc_name = None
-                rounds.append(
-                    {
-                        "step": "escalate",
-                        "action": esc_decision.action if esc_name else "escalate",
-                        "names": [esc_name] if esc_name else [],
-                    }
-                )
-                if esc_name is not None:
-                    name = esc_name
-        measurements = dict(base_measurements[cluster]) if cluster in base_measurements else None
         added: list[Hypothesis] = []
         if name is not None and record.get("status") != "label":
             proposal = Decision("retest", (name,))
@@ -737,25 +751,31 @@ def _run_models(
             checked = check_proposal(name, [*kept, *added], measurements, **rule)
         also_clean = checked.get("also_clean")
         against = checked.get("negative_genes")
-        rounds.append(
-            {
-                "step": "check",
-                "action": checked["action"],
-                "names": [] if not checked.get("name") else [checked["name"]],
-                "reason": checked["reason"],
-                "also_clean": list(also_clean) if isinstance(also_clean, (list, tuple)) else [],
-                "proposal_support": checked.get("proposal_support", 0),
-                "negative_genes": list(against) if isinstance(against, (list, tuple)) else [],
-            }
-        )
+        check_round: dict[str, object] = {
+            "step": "check",
+            "action": checked["action"],
+            "names": [] if not checked.get("name") else [checked["name"]],
+            "reason": checked["reason"],
+            "also_clean": list(also_clean) if isinstance(also_clean, (list, tuple)) else [],
+            "proposal_support": checked.get("proposal_support", 0),
+            "negative_genes": list(against) if isinstance(against, (list, tuple)) else [],
+        }
         absent = checked.get("absent_genes")
         if isinstance(absent, list) and absent:
-            rounds[-1]["absent_genes"] = list(absent)
+            check_round["absent_genes"] = list(absent)
+        rounds.append(check_round)
         fallback = None
+        dropped_matches_top = (
+            decision is not None and decision.dropped is not None and decision.dropped == top
+        )
         if (
             name is None
             and name_error is None
-            and (labeled or (models.name.abstain_policy == "parent" and top is not None))
+            and (
+                labeled
+                or (models.name.abstain_policy == "parent" and top is not None)
+                or (models.name.abstain_policy in {"agree", "marker"} and dropped_matches_top)
+            )
         ):
             parent_map = parents_for(species=species, tissue=tissue) if species else None
             fallback = _abstain_fallback(
@@ -786,6 +806,152 @@ def _run_models(
             unexplained=unexplained,
             fallback=fallback,
         )
+        return {
+            "record": record,
+            "ranking": ranking,
+            "added": added,
+            "settled": settled,
+            "measurements": measurements,
+        }
+
+    for index, cluster, payload in selected:
+        record = records[index]
+        logger.info("run  models  cluster %s ...", cluster)
+        model_started = time.perf_counter()
+        rounds: list[dict[str, object]] = []
+        if index in invoked:
+            decision, name_error = invoked[index]
+        else:
+            decision, name_error = _ask_model(models.name, payload, _wf().fetch_name, calls)
+        name: str | None = None
+        if name_error is not None:
+            record["model_error"] = name_error
+            rounds.append({"step": "name", "status": "failed", "error": name_error})
+        else:
+            name = decision.names[0] if decision is not None and decision.names else None
+            rounds.append(
+                {
+                    "step": "name",
+                    "action": None if decision is None else decision.action,
+                    "names": [] if decision is None else list(decision.names),
+                }
+            )
+            if decision is not None and decision.margin is not None:
+                rounds[-1]["margin"] = round(float(decision.margin), 4)
+            if decision is not None and decision.dropped is not None:
+                rounds[-1]["dropped"] = decision.dropped
+                rounds[-1]["threshold"] = models.name.abstain_threshold
+        measurements = dict(base_measurements[cluster]) if cluster in base_measurements else None
+        eval_state = _evaluate_cluster_name(
+            index, cluster, name, name_error, decision, rounds, measurements
+        )
+        settled = eval_state["settled"]
+        if name is not None and settled["written_label"] and settled["final_status"] == "named":
+            anchors.append(
+                {
+                    "cluster": cluster,
+                    "label": str(settled["written_label"]),
+                    "n_cells": int(cluster_mask(adata, cluster_key, cluster).sum()),
+                }
+            )
+        pass1_states.append(
+            {
+                "index": index,
+                "cluster": cluster,
+                "payload": payload,
+                "started": model_started,
+                "decision": decision,
+                "name": name,
+                "name_error": name_error,
+                "rounds": rounds,
+                "eval_state": eval_state,
+            }
+        )
+
+    # Pass 2: use anchored clusters as dataset-level context for abstained clusters
+    # (local neighbor disambiguation + optional escalate LLM with dataset_context).
+    anchor_labels = {str(a["label"]) for a in anchors}
+    dataset_context = {"anchored_clusters": anchors} if anchors else None
+
+    for state in pass1_states:
+        index = state["index"]
+        cluster = state["cluster"]
+        payload = state["payload"]
+        model_started = state["started"]
+        decision = state["decision"]
+        name = state["name"]
+        name_error = state["name_error"]
+        rounds = state["rounds"]
+        eval_state = state["eval_state"]
+        settled = eval_state["settled"]
+
+        if name is None and name_error is None:
+            resolved_pass2: str | None = None
+            neighbor_hit = (
+                None
+                if settled["written_label"]
+                else _anchor_neighbor_disambiguate(
+                    anchor_labels,
+                    decision,
+                    eval_state["ranking"],
+                    [*kept, *eval_state["added"]],
+                    eval_state["measurements"],
+                    **rule,
+                )
+            )
+            if neighbor_hit is not None:
+                resolved_pass2, peer = neighbor_hit
+                rounds.append(
+                    {
+                        "step": "anchor_context",
+                        "action": "retest",
+                        "names": [resolved_pass2],
+                        "anchor_peer": peer,
+                    }
+                )
+            elif models.escalate is not None:
+                allowed_list = sorted(known_names)
+                try:
+                    esc_decision = _fetch_escalate(
+                        models.escalate,
+                        payload,
+                        allowed_list,
+                        dataset_context=dataset_context,
+                    )
+                except Exception as exc:
+                    rounds.append(
+                        {"step": "escalate", "status": "failed", "error": short_error(exc)}
+                    )
+                else:
+                    esc_name = esc_decision.names[0] if esc_decision.names else None
+                    if esc_name is not None and esc_name not in known_names:
+                        esc_name = None
+                    rounds.append(
+                        {
+                            "step": "escalate",
+                            "action": esc_decision.action if esc_name else "escalate",
+                            "names": [esc_name] if esc_name else [],
+                        }
+                    )
+                    if esc_name is not None:
+                        resolved_pass2 = esc_name
+
+            if resolved_pass2 is not None:
+                # Replace Pass 1 check round with Pass 2 check on the resolved name
+                if rounds and rounds[-2].get("step") == "check":
+                    del rounds[-2]
+                eval_state = _evaluate_cluster_name(
+                    index,
+                    cluster,
+                    resolved_pass2,
+                    None,
+                    decision,
+                    rounds,
+                    eval_state["measurements"],
+                )
+                settled = eval_state["settled"]
+
+        record = eval_state["record"]
         if settled["written_label"]:
             resolved[cluster] = {cluster: str(settled["written_label"])}
         elif settled["final_reason"] == "cytotoxic_mixture":

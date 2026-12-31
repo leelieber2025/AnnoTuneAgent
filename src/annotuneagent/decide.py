@@ -441,7 +441,13 @@ def ranked_payload(
             pin = float(pct.get(gene, 0.0))
             pout = float(out_map.get(gene, 0.0))
             pct_diff = pin - pout
-            if pin >= NEG_HIGH_PCT_IN and fc >= NEG_HIGH_LOGFC and pct_diff >= NEG_MIN_PCT_DIFF:
+            is_advisory = (item.name, gene) in _ADVISORY_NEGATIVES
+            if (
+                not is_advisory
+                and pin >= NEG_HIGH_PCT_IN
+                and fc >= NEG_HIGH_LOGFC
+                and pct_diff >= NEG_MIN_PCT_DIFF
+            ):
                 neg_high.append(gene)
             elif pin >= NEG_LOW_PCT_IN and fc >= NEG_LOW_LOGFC and pct_diff >= NEG_MIN_PCT_DIFF:
                 neg_low.append(gene)

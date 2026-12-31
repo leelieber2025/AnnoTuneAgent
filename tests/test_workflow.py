@@ -2651,7 +2651,8 @@ def test_ontology_names_follow_the_species_and_are_loaded_once():
     first = _lineage_resources("human")
     assert _lineage_resources("human")[1] is first[1]
     assert first[2] is _lineage_resources("human")[2]
-    assert "epithelial cell" not in first[2]
+    assert "epithelial cell" in first[2]
+    assert "goblet cell" not in first[2]
     mouse_only = {
         entry.raw_label for entry in first[1].entries if entry.species == "mouse" and entry.cl_id
     } - {
