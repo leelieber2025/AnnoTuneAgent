@@ -90,3 +90,7 @@ marker_sources
 ## Author
 
 **Zhao Li (李钊)** <leelieber@gmail.com>
+
+## Contributors
+
+- [happyman88](https://github.com/happyman88)
