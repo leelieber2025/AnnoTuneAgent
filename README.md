@@ -206,7 +206,3 @@ Software: [Apache License 2.0](LICENSE).
 
 **Zhao Li (李钊)**
 Email: [leelieber@gmail.com](mailto:leelieber@gmail.com)
-
-## Contributors
-
-- [happyman88](https://github.com/happyman88)
